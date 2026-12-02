@@ -1147,6 +1147,9 @@ enum SharedStore {
         if let data = try? JSONEncoder().encode(log_) {
             d.set(data, forKey: verdictLogKey)
             log("📤 save(verdictLog) -> count=\(log_.count) today=\(record.dateISO) rawTruth=\(record.rawTruth.rawValue) rawTotal=\(record.rawTotal)")
+            // Shadow verdict (observability only). Inherits the guards above: main app only, and
+            // nothing when persistence is suppressed. Never reads or alters the live record.
+            recordShadowVerdict(for: record, verdictLog: log_)
         } else {
             log("❌ save(verdictLog) encode failed")
         }
@@ -1271,5 +1274,319 @@ enum SharedStore {
         }
         log("Manual: pain=\(man.painLevel) sick=\(man.isSick)")
         log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    }
+}
+
+// MARK: - Shadow verdict (red confirmation)
+//
+// A SHADOW of the live verdict that downgrades an unconfirmed one-night red to yellow, logged
+// beside the live verdict so the two can be compared later. It changes nothing the user sees:
+// ReadinessEngine.evaluate() and DailyVerdictRecord are untouched, and nothing but
+// `dumpShadowVerdictLog` reads the shadow log.
+
+enum RedConfirmation: String, Codable, Equatable {
+    case confirmedSecondNight   // yesterday's load-stripped verdict was red too
+    case severityOverride       // recovery score at or below ShadowTuning.redSeverityOverrideRecoveryScore
+    case symptomConfirmed       // sick, or pain at/above the engine's pain-red level (today's Reality check)
+    case loadDriven             // the live red came from load: the recovery-only verdict is not red
+    case unconfirmed            // one night, no symptoms, not severe -> shadow downgrades to yellow
+}
+
+enum ShadowTuning {
+    /// recoveryScore at or below this keeps a one-night red red. Same scale as `rawRecovery`.
+    static let redSeverityOverrideRecoveryScore = -10
+    /// Mirrors the literal in ReadinessEngine's forceRed (`pain >= 5 && ...`, ReadinessEngine.swift:391).
+    /// The engine has no named constant to share, and the engine is under modification hold.
+    static let painSymptomThreshold = 5
+    /// Entries kept in the shadow log (one per day, newest kept).
+    static let shadowLogRetentionDays = 365
+}
+
+enum ShadowVerdict {
+    struct Result: Equatable {
+        let verdict: ReadinessStatus
+        let confirmation: RedConfirmation?
+    }
+
+    /// Pure: all inputs are passed in; nothing is read from any store. A nil input skips its check.
+    static func resolve(
+        rawTruth: ReadinessStatus,
+        rawRecoveryTruth: ReadinessStatus?,
+        rawRecovery: Int?,
+        isSick: Bool,
+        painLevel: Int?,
+        priorDayRecoveryTruth: ReadinessStatus?
+    ) -> Result {
+        // 1. Not red: the shadow equals the live verdict.
+        guard rawTruth == .red else { return Result(verdict: rawTruth, confirmation: nil) }
+
+        // 2. Red that recovery alone would not have produced: load-driven, left red.
+        if let recovery = rawRecoveryTruth, recovery != .red {
+            return Result(verdict: .red, confirmation: .loadDriven)
+        }
+        // 3. Symptoms entered today.
+        if isSick || (painLevel ?? 0) >= ShadowTuning.painSymptomThreshold {
+            return Result(verdict: .red, confirmation: .symptomConfirmed)
+        }
+        // 4. Second consecutive red night (yesterday exactly, load-stripped verdict).
+        if priorDayRecoveryTruth == .red {
+            return Result(verdict: .red, confirmation: .confirmedSecondNight)
+        }
+        // 5. Severe enough to stand alone.
+        if let score = rawRecovery, score <= ShadowTuning.redSeverityOverrideRecoveryScore {
+            return Result(verdict: .red, confirmation: .severityOverride)
+        }
+        // 6. Unconfirmed one-night red.
+        return Result(verdict: .yellow, confirmation: .unconfirmed)
+    }
+}
+
+struct ShadowVerdictRecord: Codable, Equatable {
+    let dateISO: String
+    let rawTruth: ReadinessStatus
+    let rawRecoveryTruth: ReadinessStatus?
+    let rawTotal: Int
+    let rawRecovery: Int?
+
+    // Cluster flags as logged by the live record (`rhrUp3` is the live record's legacy `rhrUp4`).
+    let hrvDown10: Bool
+    let hrvDownTrend: Bool
+    let hrvConcern: Bool
+    let rhrUp3: Bool
+    let sleepShort1: Bool
+    let tempUp03: Bool
+    let rrUp10: Bool
+    let sleepEffLow: Bool
+    let sick: Bool
+
+    /// Yesterday's load-stripped verdict (dateISO - 1 exactly); nil when yesterday is not in the log.
+    let priorDayRecoveryTruth: ReadinessStatus?
+    /// Reality-check pain level, recorded only for today's own write; nil for backfilled and past-date entries.
+    let painLevel: Int?
+
+    let shadowVerdict: ReadinessStatus
+    let redConfirmation: RedConfirmation?
+
+    init(
+        dateISO: String,
+        rawTruth: ReadinessStatus,
+        rawRecoveryTruth: ReadinessStatus?,
+        rawTotal: Int,
+        rawRecovery: Int?,
+        hrvDown10: Bool, hrvDownTrend: Bool, hrvConcern: Bool, rhrUp3: Bool, sleepShort1: Bool,
+        tempUp03: Bool, rrUp10: Bool, sleepEffLow: Bool, sick: Bool,
+        priorDayRecoveryTruth: ReadinessStatus?,
+        painLevel: Int?,
+        shadowVerdict: ReadinessStatus,
+        redConfirmation: RedConfirmation?
+    ) {
+        self.dateISO = dateISO
+        self.rawTruth = rawTruth
+        self.rawRecoveryTruth = rawRecoveryTruth
+        self.rawTotal = rawTotal
+        self.rawRecovery = rawRecovery
+        self.hrvDown10 = hrvDown10
+        self.hrvDownTrend = hrvDownTrend
+        self.hrvConcern = hrvConcern
+        self.rhrUp3 = rhrUp3
+        self.sleepShort1 = sleepShort1
+        self.tempUp03 = tempUp03
+        self.rrUp10 = rrUp10
+        self.sleepEffLow = sleepEffLow
+        self.sick = sick
+        self.priorDayRecoveryTruth = priorDayRecoveryTruth
+        self.painLevel = painLevel
+        self.shadowVerdict = shadowVerdict
+        self.redConfirmation = redConfirmation
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case dateISO, rawTruth, rawRecoveryTruth, rawTotal, rawRecovery
+        case hrvDown10, hrvDownTrend, hrvConcern, rhrUp3, sleepShort1, tempUp03, rrUp10, sleepEffLow, sick
+        case priorDayRecoveryTruth, painLevel, shadowVerdict, redConfirmation
+    }
+
+    /// Tolerant like DailyVerdictRecord: only the identifying and verdict fields are required;
+    /// every optional or flag key may be absent (older or newer payloads) without failing the decode.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dateISO = try c.decode(String.self, forKey: .dateISO)
+        rawTruth = try c.decode(ReadinessStatus.self, forKey: .rawTruth)
+        rawTotal = try c.decode(Int.self, forKey: .rawTotal)
+        shadowVerdict = try c.decode(ReadinessStatus.self, forKey: .shadowVerdict)
+        rawRecoveryTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .rawRecoveryTruth)
+        rawRecovery = try c.decodeIfPresent(Int.self, forKey: .rawRecovery)
+        hrvDown10 = try c.decodeIfPresent(Bool.self, forKey: .hrvDown10) ?? false
+        hrvDownTrend = try c.decodeIfPresent(Bool.self, forKey: .hrvDownTrend) ?? false
+        hrvConcern = try c.decodeIfPresent(Bool.self, forKey: .hrvConcern) ?? false
+        rhrUp3 = try c.decodeIfPresent(Bool.self, forKey: .rhrUp3) ?? false
+        sleepShort1 = try c.decodeIfPresent(Bool.self, forKey: .sleepShort1) ?? false
+        tempUp03 = try c.decodeIfPresent(Bool.self, forKey: .tempUp03) ?? false
+        rrUp10 = try c.decodeIfPresent(Bool.self, forKey: .rrUp10) ?? false
+        sleepEffLow = try c.decodeIfPresent(Bool.self, forKey: .sleepEffLow) ?? false
+        sick = try c.decodeIfPresent(Bool.self, forKey: .sick) ?? false
+        priorDayRecoveryTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .priorDayRecoveryTruth)
+        painLevel = try c.decodeIfPresent(Int.self, forKey: .painLevel)
+        // An unknown confirmation case from a newer build must not poison the whole log.
+        redConfirmation = (try? c.decodeIfPresent(RedConfirmation.self, forKey: .redConfirmation)) ?? nil
+    }
+}
+
+extension SharedStore {
+
+    static let shadowVerdictLogKey = "health.readiness.shadowVerdictLog.v1"
+
+    /// What is stored under the shadow key. "Absent" and "undecodable" must never be conflated:
+    /// writing over undecodable bytes would destroy a log that a newer or fixed build could still read.
+    private enum ShadowLogState {
+        case absent
+        case loaded([ShadowVerdictRecord])
+        case undecodable
+    }
+
+    private static func shadowLogState() -> ShadowLogState {
+        guard let d = defaults() else { return .undecodable }   // no store: write nothing
+        guard let data = d.data(forKey: shadowVerdictLogKey) else { return .absent }
+        guard let decoded = try? JSONDecoder().decode([ShadowVerdictRecord].self, from: data) else { return .undecodable }
+        return .loaded(decoded)
+    }
+
+    /// Sorted oldest -> newest. Empty when the key is absent or undecodable (use for reading only).
+    static func loadShadowVerdictLog() -> [ShadowVerdictRecord] {
+        if case .loaded(let entries) = shadowLogState() { return entries }
+        return []
+    }
+
+    private static func isoDay(offsetFrom dateISO: String, days: Int) -> String? {
+        guard let date = verdictDayFormatter.date(from: dateISO),
+              let shifted = Calendar.current.date(byAdding: .day, value: days, to: date) else { return nil }
+        return verdictDayFormatter.string(from: shifted)
+    }
+
+    private static func shadowRecord(
+        from record: DailyVerdictRecord,
+        in verdictLog: [DailyVerdictRecord],
+        painLevel: Int?
+    ) -> ShadowVerdictRecord {
+        let prior: ReadinessStatus? = isoDay(offsetFrom: record.dateISO, days: -1).flatMap { yesterdayISO in
+            verdictLog.first(where: { $0.dateISO == yesterdayISO })?.rawRecoveryTruth
+        }
+        let result = ShadowVerdict.resolve(
+            rawTruth: record.rawTruth,
+            rawRecoveryTruth: record.rawRecoveryTruth,
+            rawRecovery: record.rawRecovery,
+            isSick: record.sick,
+            painLevel: painLevel,
+            priorDayRecoveryTruth: prior
+        )
+        return ShadowVerdictRecord(
+            dateISO: record.dateISO,
+            rawTruth: record.rawTruth,
+            rawRecoveryTruth: record.rawRecoveryTruth,
+            rawTotal: record.rawTotal,
+            rawRecovery: record.rawRecovery,
+            hrvDown10: record.hrvDown10,
+            hrvDownTrend: record.hrvDownTrend,
+            hrvConcern: record.hrvConcern,
+            rhrUp3: record.rhrUp4,
+            sleepShort1: record.sleepShort1,
+            tempUp03: record.tempUp03,
+            rrUp10: record.rrUp10,
+            sleepEffLow: record.sleepEffLow,
+            sick: record.sick,
+            priorDayRecoveryTruth: prior,
+            painLevel: painLevel,
+            shadowVerdict: result.verdict,
+            redConfirmation: result.confirmation
+        )
+    }
+
+    private static func saveShadowVerdictLog(_ entries: [ShadowVerdictRecord]) {
+        guard let d = defaults() else { return }
+        var kept = entries.sorted { $0.dateISO < $1.dateISO }
+        if kept.count > ShadowTuning.shadowLogRetentionDays {
+            kept = Array(kept.suffix(ShadowTuning.shadowLogRetentionDays))
+        }
+        if let data = try? JSONEncoder().encode(kept) {
+            d.set(data, forKey: shadowVerdictLogKey)
+        } else {
+            log("❌ save(shadowVerdictLog) encode failed")
+        }
+    }
+
+    /// One-time: when the shadow log is empty, derive an entry from every record in the verdict log.
+    /// Entries use the record's `sick` flag and a nil painLevel (the pain level was not logged).
+    /// Runs only when the key is ABSENT. A present key, even an empty or undecodable one, is left alone.
+    static func backfillShadowVerdictLogIfEmpty() {
+        switch shadowLogState() {
+        case .absent: break
+        case .loaded: return
+        case .undecodable:
+            log("❌ shadowVerdictLog undecodable — backfill skipped, nothing written")
+            return
+        }
+        let verdictLog = loadVerdictLog()
+        guard !verdictLog.isEmpty else { return }
+        saveShadowVerdictLog(verdictLog.map { shadowRecord(from: $0, in: verdictLog, painLevel: nil) })
+        log("🌓 shadowVerdictLog backfilled from verdictLog -> count=\(verdictLog.count)")
+    }
+
+    /// Called from appendVerdictLog after the live record is saved. Upserts today's shadow entry.
+    fileprivate static func recordShadowVerdict(
+        for record: DailyVerdictRecord,
+        verdictLog: [DailyVerdictRecord],
+        now: Date = Date()
+    ) {
+        backfillShadowVerdictLogIfEmpty()
+        guard case .loaded(var entries) = shadowLogState() else {
+            log("❌ shadowVerdictLog undecodable — shadow write skipped, nothing written")
+            return
+        }
+        // Reality-check pain describes today only; the live engine always writes today's slot, but a
+        // record for any other date must not be stamped with today's pain.
+        let isToday = record.dateISO == verdictDayFormatter.string(from: now)
+        let entry = shadowRecord(from: record, in: verdictLog, painLevel: isToday ? loadManual().painLevel : nil)
+        if let idx = entries.firstIndex(where: { $0.dateISO == entry.dateISO }) {
+            guard entries[idx] != entry else { return }   // unchanged: no write
+            entries[idx] = entry
+        } else {
+            entries.append(entry)
+        }
+        saveShadowVerdictLog(entries)
+    }
+
+    /// One line per entry: date | rawTruth | recoveryTruth | shadow | confirmation | total | recovery | [flags].
+    /// Read-only. Returns the lines (also printed) so the format can be tested.
+    @discardableResult
+    static func dumpShadowVerdictLog() -> [String] {
+        let entries = loadShadowVerdictLog()
+        var lines: [String] = []
+        for e in entries {
+            var flags: [String] = []
+            if e.hrvDown10    { flags.append("hrvDown10") }
+            if e.hrvDownTrend { flags.append("hrvDownTrend") }
+            if e.hrvConcern   { flags.append("hrvConcern") }
+            if e.rhrUp3       { flags.append("rhrUp3") }
+            if e.sleepShort1  { flags.append("sleepShort1") }
+            if e.tempUp03     { flags.append("tempUp03") }
+            if e.rrUp10       { flags.append("rrUp10") }
+            if e.sleepEffLow  { flags.append("sleepEffLow") }
+            if e.sick         { flags.append("sick") }
+            lines.append([
+                e.dateISO,
+                e.rawTruth.rawValue,
+                e.rawRecoveryTruth?.rawValue ?? "nil",
+                e.shadowVerdict.rawValue,
+                e.redConfirmation?.rawValue ?? "—",
+                "total=\(e.rawTotal)",
+                "recovery=\(e.rawRecovery.map(String.init) ?? "nil")",
+                "[\(flags.isEmpty ? "—" : flags.joined(separator: ","))]"
+            ].joined(separator: " | "))
+        }
+        log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+        log("🌓 SHADOW VERDICT LOG — count=\(entries.count)")
+        for l in lines { log("  \(l)") }
+        log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+        return lines
     }
 }

@@ -991,6 +991,7 @@ struct ContentView: View {
         SharedStore.debugDump(tag: "AFTER Backfill 7 Days")
         SharedStore.dumpVerdictLog()
         #if DEBUG
+        SharedStore.dumpShadowVerdictLog()
         RefreshDurationLog.dumpRefreshDurations()
         SharedStore.dumpSubThresholdYellows()
         #endif
