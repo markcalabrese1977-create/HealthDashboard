@@ -10,6 +10,8 @@ enum RefreshSource: String {
 /// Set by the fetch closure when it learns whether it attached to an in-flight fetch.
 final class RefreshProbe {
     var joined = false
+    /// The HealthKit fetch generation the result came from (see RefreshPipeline).
+    var generation: Int?
 }
 
 #if DEBUG
@@ -39,6 +41,8 @@ struct RefreshDurationSummary: Equatable {
     /// Runs that started or ended in the "background" app state, or with protected data unavailable at
     /// the start or end. "inactive" (e.g. the Health permission sheet is up) is not counted.
     var backgroundOrLocked: Int = 0
+    /// Observer deliveries that exited because a permission prompt would be needed (not in p50/p90/max).
+    var authorizationNeeded: Int = 0
 }
 
 enum RefreshDurationLog {
@@ -88,7 +92,8 @@ enum RefreshDurationLog {
 
     /// Nearest-rank percentiles over the stored entries.
     static func summary(of entries: [RefreshDurationEntry]) -> RefreshDurationSummary {
-        let timed = entries.filter { $0.outcome != RefreshDurationLog.protectedDataUnavailableOutcome }
+        let skipped: Set<String> = [RefreshDurationLog.protectedDataUnavailableOutcome, ObserverPreflight.authorizationNeededOutcome]
+        let timed = entries.filter { !skipped.contains($0.outcome) }
         let sorted = timed.map(\.ms).sorted()
         func pct(_ p: Double) -> Int {
             guard !sorted.isEmpty else { return 0 }
@@ -101,8 +106,9 @@ enum RefreshDurationLog {
             p90: pct(0.9),
             max: sorted.last ?? 0,
             timeouts: entries.filter { $0.outcome == "timeout" }.count,
-            protectedDataUnavailable: entries.count - timed.count,
-            backgroundOrLocked: entries.filter(isBackgroundOrLocked).count
+            protectedDataUnavailable: entries.filter { $0.outcome == RefreshDurationLog.protectedDataUnavailableOutcome }.count,
+            backgroundOrLocked: entries.filter(isBackgroundOrLocked).count,
+            authorizationNeeded: entries.filter { $0.outcome == ObserverPreflight.authorizationNeededOutcome }.count
         )
     }
 
@@ -111,7 +117,8 @@ enum RefreshDurationLog {
         let entries = load()
         let s = summary(of: entries)
         var line = "⏱ refreshDurations: count=\(s.count) p50=\(s.p50) ms p90=\(s.p90) ms max=\(s.max) ms timeouts=\(s.timeouts)"
-            + " protectedDataUnavailable=\(s.protectedDataUnavailable) backgroundOrLocked=\(s.backgroundOrLocked)"
+            + " protectedDataUnavailable=\(s.protectedDataUnavailable) authorizationNeeded=\(s.authorizationNeeded)"
+            + " backgroundOrLocked=\(s.backgroundOrLocked)"
         // Every run over the watchdog threshold, so frozen runs can be told apart from slow ones.
         for e in entries where e.ms > longRunThresholdMs { line += "\n" + longRunLine(e) }
         print(line)

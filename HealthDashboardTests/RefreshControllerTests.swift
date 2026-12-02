@@ -239,7 +239,14 @@ final class HealthKitFetchAbandonTests: XCTestCase {
         m.last28DaysFetchOperation = { try await hung.wait() }
 
         let creator = Task { @MainActor in try await m.fetchLast28Days() }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        // Wait until the creator's fetch has actually started (a fixed sleep raced under load).
+        var waited = 0
+        while await hung.calls == 0 && waited < 400 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            waited += 1
+        }
+        let started = await hung.calls
+        XCTAssertEqual(started, 1, "the creator's fetch must be in flight before it is abandoned")
 
         m.abandonInFlightLast28DaysFetch()
 

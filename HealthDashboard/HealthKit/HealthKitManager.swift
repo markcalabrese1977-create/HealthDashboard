@@ -138,6 +138,35 @@ final class HealthKitManager {
         return set
     }
 
+    /// Whether a permission prompt would be shown for the types this app reads. Never shows UI.
+    func authorizationRequestStatus() async throws -> HKAuthorizationRequestStatus {
+        guard HKHealthStore.isHealthDataAvailable() else { return .unnecessary }
+        return try await store.statusForAuthorizationRequest(toShare: [], read: typesToRead)
+    }
+
+    #if DEBUG
+    private var loggedAuthorizationStatus = false
+
+    /// Prints the authorization request status once per launch.
+    func logAuthorizationStatusOnce() async {
+        guard !loggedAuthorizationStatus else { return }
+        loggedAuthorizationStatus = true
+        do {
+            let status = try await authorizationRequestStatus()
+            let name: String
+            switch status {
+            case .shouldRequest: name = "shouldRequest"
+            case .unnecessary: name = "unnecessary"
+            case .unknown: name = "unknown"
+            @unknown default: name = "other(\(status.rawValue))"
+            }
+            print("🔐 HealthKit authorization request status: \(name)")
+        } catch {
+            print("🔐 HealthKit authorization request status: error \(error)")
+        }
+    }
+    #endif
+
     func requestAuthorization() async throws {
         guard HKHealthStore.isHealthDataAvailable() else { return }
         try await store.requestAuthorization(toShare: [], read: typesToRead)
@@ -561,6 +590,15 @@ final class HealthKitManager {
     /// - Parameter didJoinExisting: called synchronously, before any await, with whether this call
     ///   attached to an in-flight fetch (true) or started a new one (false).
     func fetchLast28Days(didJoinExisting: ((Bool) -> Void)? = nil) async throws -> [DailyHealthPoint] {
+        try await fetchLast28DaysWithGeneration(didJoinExisting: didJoinExisting).points
+    }
+
+    /// Same fetch, plus the generation of the HealthKit fetch the result came from. Every caller that
+    /// joined one in-flight fetch gets the same generation, which is what lets the post-fetch pipeline
+    /// run once per fetch instead of once per caller.
+    func fetchLast28DaysWithGeneration(
+        didJoinExisting: ((Bool) -> Void)? = nil
+    ) async throws -> (points: [DailyHealthPoint], generation: Int) {
         // This class has no explicit isolation, so under the project's
         // SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor setting it's implicitly
         // @MainActor — every caller (ContentView, and HealthDashboardApp's
@@ -578,7 +616,7 @@ final class HealthKitManager {
             #endif
             let value = try await existing.task.value
             guard existing.generation >= minValidFetchGeneration else { throw FetchError.abandoned }
-            return value
+            return (value, existing.generation)
         }
 
         didJoinExisting?(false)
@@ -599,7 +637,7 @@ final class HealthKitManager {
 
         let value = try await task.value
         guard generation >= minValidFetchGeneration else { throw FetchError.abandoned }
-        return value
+        return (value, generation)
     }
 
     // MARK: - Daily Average (quantity, calendar-day)

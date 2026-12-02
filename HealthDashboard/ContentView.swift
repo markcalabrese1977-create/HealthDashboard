@@ -965,25 +965,37 @@ struct ContentView: View {
     }
 
     private func backfill7Days(source: RefreshSource) async {
-        // RefreshController owns the isRefreshing guard (it also covers the race between
-        // refreshIfStale's staleness check and this function starting), the 45 s watchdog, and the
-        // orphan guard: a fetch that finishes after a timeout never reaches applyFetched below.
+        // RefreshController owns the isRefreshing guard, the 45 s watchdog and the orphan guard: a fetch
+        // that finishes after a timeout never reaches the pipeline below. The post-fetch steps themselves
+        // live in RefreshPipeline, shared with the background observer; a refresh that joined a fetch
+        // another caller already ingested adopts that result instead of re-running anything.
         let probe = RefreshProbe()
         let outcome = await refresh.run(
             source: source,
             probe: probe,
             fetch: {
                 try await HealthKitManager.shared.requestAuthorization()
-                let points = try await HealthKitManager.shared.fetchLast28Days(didJoinExisting: { probe.joined = $0 })
+                let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration(
+                    didJoinExisting: { probe.joined = $0 }
+                )
+                probe.generation = fetched.generation
 
                 #if DEBUG
-                if let lastDay = points.last?.dayISO {
+                if let lastDay = fetched.points.last?.dayISO {
                     try? await HealthKitManager.shared.debugDumpSleepSamplesForDay(lastDay)
                 }
                 #endif
-                return points
+                return fetched.points
             },
-            apply: { points in applyFetched(points) }
+            apply: { points in
+                _ = SharedStore.checkAppGroupAccess(tag: "backfill7Days() pre-save")
+                switch RefreshPipeline.shared.ingest(points: points, generation: probe.generation, source: source) {
+                case .ran(let result), .alreadyIngested(let result):
+                    adopt(result)
+                case .emptyPoints:
+                    break
+                }
+            }
         )
         guard outcome == .applied else {
             #if DEBUG
@@ -992,11 +1004,9 @@ struct ContentView: View {
             return
         }
 
-        WidgetCenter.shared.reloadTimelines(ofKind: "HealthDashboardWidget")
         // Was previously dumped twice (once here, once before reloadTimelines) —
         // each debugDump() call re-reads snapshot/history/manual from UserDefaults
-        // purely for logging, doubling the "load() called N times per launch" count
-        // for no functional reason since reloadTimelines doesn't change the stored data.
+        // purely for logging, doubling the "load() called N times per launch" count.
         SharedStore.debugDump(tag: "AFTER Backfill 7 Days")
         SharedStore.dumpVerdictLog()
         #if DEBUG
@@ -1006,96 +1016,11 @@ struct ContentView: View {
         #endif
     }
 
-    /// Writes one completed fetch: history, snapshot, readiness, widget projection, Watch payload.
-    /// Called only by RefreshController, and only for the run that is still current.
-    private func applyFetched(_ points: [DailyHealthPoint]) {
-                _ = SharedStore.checkAppGroupAccess(tag: "backfill7Days() pre-save")
-
-                SharedStore.saveHistory(points)
-                history = points
-
-                // AFTER
-                if let last = points.last {
-                    print("🧪 Backfill last point day=\(last.dayISO) steps=\(last.steps ?? -1) kcal=\(last.activeEnergyKcal ?? -1) exercise=\(last.exerciseMinutes ?? -1) stand=\(last.standHours ?? -1) workouts=\(last.workoutCount ?? -1)")
-                    var snap = SharedStore.load()
-                    let cal = Calendar.current
-                    let snapIsToday = cal.isDateInToday(snap.updatedAt)
-
-                                        // On a new day, zero load values before writing fresh ones
-                                        if !snapIsToday {
-                                            snap.stepsToday = 0
-                                            snap.activeEnergyTodayKcal = 0
-                                            snap.exerciseMinutesToday = 0
-                                            snap.standHoursToday = 0
-                                            snap.workoutCountToday = 0
-                                        }
-
-                                        // RHR is live — always update
-                                        if let rhr = last.restingHR { snap.restingHR = Int(rhr.rounded()) }
-
-                    // HRV: lock once written today, but allow correction if value changed
-                    let fetchedHRV = last.hrvMS.map { Int($0.rounded()) }
-                    let hrvMismatch = fetchedHRV != nil && fetchedHRV != snap.hrv
-                    if !snapIsToday || hrvMismatch {
-                        if let hrv = last.hrvMS { snap.hrv = Int(hrv.rounded()) }
-                    }
-
-                    // Sleep: always write on a new day — independent of HRV
-                    // During the same day, allow correction if value changed meaningfully (>5 min)
-                    let fetchedSleep = last.sleepHours
-                    let sleepMismatch: Bool = {
-                        guard let fetched = fetchedSleep, let stored = snap.sleepHours as Double? else { return false }
-                        return abs(fetched - stored) > (5.0 / 60.0)  // more than 5 minutes different
-                    }()
-                    if !snapIsToday || sleepMismatch {
-                        if let sleep = last.sleepHours { snap.sleepHours = sleep }
-                        if let inBed = last.sleepInBedHours { snap.sleepInBedHours = inBed }
-                    }
-                    if let steps = last.steps { snap.stepsToday = Int(steps.rounded()) }
-                    if let kcal = last.activeEnergyKcal { snap.activeEnergyTodayKcal = Int(kcal.rounded()) }
-                    if let ex = last.exerciseMinutes { snap.exerciseMinutesToday = Int(ex.rounded()) }
-                    if let st = last.standHours { snap.standHoursToday = st }
-                    if let wc = last.workoutCount { snap.workoutCountToday = Int(wc.rounded()) }
-                    snap.updatedAt = Date()
-                    SharedStore.save(snap)
-                    snapshot = snap
-                }
-
-                // Single post-fetch evaluation with the full 28-day history — the
-                // only place evaluate() runs against complete data per refresh cycle.
-                var evaluated = ReadinessEngine.evaluate(history: history, manual: manual)
-                // Sleep composite (Phase 5): scored from the freshest history + this run's
-                // transient raw segments, assigned alongside the readiness result so it rides
-                // the Watch payload. Not computed by ReadinessEngine (separate engine).
-                evaluated.sleepQuality = SleepQualityEngine.evaluate(
-                    history: history,
-                    todaySegments: HealthKitManager.shared.lastNightSegments,
-                    dumpTrace: true   // headline night only — prints the scored bout list (DEBUG)
-                )
-                readiness = evaluated
-
-                SharedStore.saveWidgetProjection(
-                    WidgetProjection(
-                        truth: readiness.truth,
-                        flagCount: readiness.flags.count,
-                        rhr: snapshot.restingHR,
-                        hrv: snapshot.hrv,
-                        sleepHours: snapshot.sleepHours,
-                        rhrSeries: history.suffix(28).map { $0.restingHR },
-                        hrvSeries: history.suffix(28).map { $0.hrvMS },
-                        sleepSeries: history.suffix(28).map { $0.sleepHours },
-                        updatedAt: snapshot.updatedAt
-                    )
-                )
-
-                // Push the result to the Watch (if paired) — exactly once per refresh
-                // cycle, right after the engine has run against the freshest history.
-                let payload = WatchPayload(
-                    result: readiness,
-                    last7Days: Array(history.suffix(7).reversed()),
-                    updatedAt: Date()
-                )
-                WatchSessionManager.shared.send(payload)
+    /// Takes a pipeline result into view state.
+    private func adopt(_ result: RefreshPipeline.Result) {
+        history = result.points
+        snapshot = result.snapshot
+        readiness = result.readiness
     }
 
     // MARK: - Auto refresh helpers
