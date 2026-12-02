@@ -1,0 +1,303 @@
+import XCTest
+import os
+@testable import HealthDashboard
+
+// refresh-pipeline, commit A: background safety around the observer and UI fetches.
+
+// MARK: - Observer completion handler
+
+final class ObserverCompletionGateTests: XCTestCase {
+
+    private final class Calls: @unchecked Sendable {
+        private let n = OSAllocatedUnfairLock(initialState: 0)
+        var count: Int { n.withLock { $0 } }
+        func bump() { n.withLock { $0 += 1 } }
+    }
+
+    func testTimeoutConstantIsEightSeconds() {
+        XCTAssertEqual(ObserverTuning.completionTimeoutSeconds, 8)
+    }
+
+    func testWorkFinishingFirstCompletesOnceAndTheTimeoutDoesNothing() async {
+        let calls = Calls()
+        let gate = ObserverCompletionGate { calls.bump() }
+        gate.armTimeout(seconds: 0.1)
+        gate.complete(.work)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(gate.completedBy, .work)
+    }
+
+    func testTimeoutCompletesWhenTheWorkNeverFinishes() async {
+        let calls = Calls()
+        let gate = ObserverCompletionGate { calls.bump() }
+        gate.armTimeout(seconds: 0.05)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(calls.count, 1, "the handler is always called, even if the work hangs")
+        XCTAssertEqual(gate.completedBy, .timeout)
+        XCTAssertFalse(gate.complete(.work), "a late finish must not call the handler again")
+        XCTAssertEqual(calls.count, 1)
+    }
+
+    func testEarlyExitAndErrorPathsCallTheHandlerOnce() {
+        for reason in [ObserverCompletionGate.Reason.earlyExit, .error] {
+            let calls = Calls()
+            let gate = ObserverCompletionGate { calls.bump() }
+            XCTAssertTrue(gate.complete(reason))
+            XCTAssertFalse(gate.complete(.work))
+            XCTAssertEqual(calls.count, 1)
+            XCTAssertEqual(gate.completedBy, reason)
+        }
+    }
+
+    func testConcurrentCompletionsCallTheHandlerExactlyOnce() async {
+        let calls = Calls()
+        let gate = ObserverCompletionGate { calls.bump() }
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<200 { group.addTask { gate.complete(.work) } }
+        }
+        XCTAssertEqual(calls.count, 1)
+    }
+}
+
+// MARK: - Background task assertion
+
+@MainActor
+final class FakeBackgroundProvider: BackgroundTaskProviding {
+    private(set) var begun: [String] = []
+    private(set) var ended: [Int] = []
+    private var expirations: [Int: @MainActor () -> Void] = [:]
+    private var next = 100
+
+    func begin(name: String, expiration: @escaping @MainActor () -> Void) -> Int {
+        begun.append(name)
+        let token = next
+        next += 1
+        expirations[token] = expiration
+        return token
+    }
+    func end(_ token: Int) { ended.append(token) }
+    func expire(_ token: Int) { expirations[token]?() }
+}
+
+@MainActor
+final class BackgroundWorkTests: XCTestCase {
+
+    func testBeginAndEndOnceEvenIfEndIsCalledTwice() {
+        let fake = FakeBackgroundProvider()
+        let work = BackgroundWork(provider: fake)
+        let id = work.begin(name: "x")
+        work.end(id)
+        work.end(id)
+        XCTAssertEqual(fake.begun, ["x"])
+        XCTAssertEqual(fake.ended, [100])
+    }
+
+    func testExpiryRunsTheHandlerAndEndsTheTaskExactlyOnce() {
+        let fake = FakeBackgroundProvider()
+        let work = BackgroundWork(provider: fake)
+        var expired = 0
+        let id = work.begin(name: "x") { expired += 1 }
+
+        fake.expire(100)
+        XCTAssertEqual(expired, 1)
+        XCTAssertEqual(fake.ended, [100], "the task is ended before the expiration handler returns")
+
+        work.end(id)                                   // the work finishes after expiry
+        fake.expire(100)                               // and a stray second expiry
+        XCTAssertEqual(expired, 1)
+        XCTAssertEqual(fake.ended, [100], "no double end")
+    }
+
+    func testCompletionBeforeExpiryMakesALaterExpiryANoOp() {
+        let fake = FakeBackgroundProvider()
+        let work = BackgroundWork(provider: fake)
+        var expired = 0
+        let id = work.begin(name: "x") { expired += 1 }
+        work.end(id)
+        fake.expire(100)
+        XCTAssertEqual(expired, 0)
+        XCTAssertEqual(fake.ended, [100])
+    }
+}
+
+// MARK: - RefreshController: assertion, protected data, tags
+
+private actor HangGate {
+    private var cont: CheckedContinuation<[DailyHealthPoint], Error>?
+    func wait() async throws -> [DailyHealthPoint] {
+        try await withCheckedThrowingContinuation { cont = $0 }
+    }
+    func release() { cont?.resume(returning: []); cont = nil }
+}
+
+@MainActor
+final class RefreshSafetyTests: XCTestCase {
+
+    private var suite: UserDefaults? { UserDefaults(suiteName: SharedStore.appGroupID) }
+    private var savedDurations: Data?
+    private var fake: FakeBackgroundProvider!
+    private var abandons = 0
+    private var applied = 0
+
+    override func setUp() {
+        super.setUp()
+        savedDurations = suite?.data(forKey: RefreshDurationLog.key)
+        suite?.removeObject(forKey: RefreshDurationLog.key)
+        fake = FakeBackgroundProvider()
+        abandons = 0
+        applied = 0
+    }
+
+    override func tearDown() {
+        if let savedDurations { suite?.set(savedDurations, forKey: RefreshDurationLog.key) }
+        else { suite?.removeObject(forKey: RefreshDurationLog.key) }
+        super.tearDown()
+    }
+
+    private func controller(
+        timeout: TimeInterval = 0.15,
+        state: @escaping @MainActor () -> AppStateSnapshot = { AppStateSnapshot(appState: "active", protectedDataAvailable: true) }
+    ) -> RefreshController {
+        RefreshController(timeoutSeconds: timeout,
+                          abandonInFlight: { [unowned self] in self.abandons += 1 },
+                          backgroundWork: BackgroundWork(provider: fake),
+                          stateProvider: state)
+    }
+
+    private func points() -> [DailyHealthPoint] { [ReadinessParityTests.point(day: 28)] }
+
+    func testAssertionIsBegunAndEndedOnceOnSuccess() async {
+        let c = controller()
+        let out = await c.run(source: .userTap, fetch: { self.points() }, apply: { _ in self.applied += 1 })
+        XCTAssertEqual(out, .applied)
+        XCTAssertEqual(fake.begun, ["refresh"])
+        XCTAssertEqual(fake.ended.count, 1)
+    }
+
+    func testAssertionIsEndedOnErrorAndOnTimeout() async {
+        struct Boom: Error {}
+        let failing = controller(timeout: 2)
+        _ = await failing.run(source: .userTap, fetch: { throw Boom() }, apply: { _ in })
+        XCTAssertEqual(fake.ended.count, 1)
+
+        let hung = HangGate()
+        let timing = controller()
+        let out = await timing.run(source: .userTap, fetch: { try await hung.wait() }, apply: { _ in })
+        XCTAssertEqual(out, .timedOut)
+        XCTAssertEqual(fake.begun.count, 2)
+        XCTAssertEqual(fake.ended.count, 2, "one end per begin")
+        XCTAssertEqual(abandons, 1)
+        await hung.release()
+    }
+
+    func testSystemExpiryAbandonsTheFetchAndEndsTheAssertionOnce() async {
+        let hung = HangGate()
+        let c = controller(timeout: 2)
+        let run = Task { @MainActor in
+            await c.run(source: .userTap, fetch: { try await hung.wait() }, apply: { _ in })
+        }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        fake.expire(100)
+        XCTAssertEqual(abandons, 1, "expiry drops the in-flight fetch")
+        XCTAssertEqual(fake.ended, [100])
+
+        await hung.release()
+        _ = await run.value
+        XCTAssertEqual(fake.ended, [100], "finishing after expiry must not end the task a second time")
+    }
+
+    func testProtectedDataUnavailableExitsEarlyAsItsOwnOutcome() async {
+        let c = controller(state: { AppStateSnapshot(appState: "background", protectedDataAvailable: false) })
+        var fetched = false
+        let out = await c.run(source: .foreground, fetch: { fetched = true; return self.points() }, apply: { _ in self.applied += 1 })
+
+        XCTAssertEqual(out, .protectedDataUnavailable)
+        XCTAssertFalse(fetched, "no fetch while protected data is unavailable")
+        XCTAssertEqual(applied, 0)
+        XCTAssertFalse(c.isRefreshing)
+        XCTAssertNil(c.errorText)
+        XCTAssertTrue(fake.begun.isEmpty, "no background assertion for an early exit")
+
+        let entry = RefreshDurationLog.load().last
+        XCTAssertEqual(entry?.outcome, "protectedDataUnavailable")
+        XCTAssertEqual(entry?.protectedDataAtStart, false)
+    }
+
+    func testEntriesAreTaggedWithStateAtStartAndEnd() async {
+        var calls = 0
+        let c = controller(timeout: 2, state: {
+            calls += 1
+            return calls == 1
+                ? AppStateSnapshot(appState: "active", protectedDataAvailable: true)
+                : AppStateSnapshot(appState: "background", protectedDataAvailable: false)
+        })
+        _ = await c.run(source: .autoLoop, fetch: { self.points() }, apply: { _ in })
+
+        let entry = RefreshDurationLog.load().last
+        XCTAssertEqual(entry?.appStateStart, "active")
+        XCTAssertEqual(entry?.appStateEnd, "background")
+        XCTAssertEqual(entry?.protectedDataAtStart, true)
+        XCTAssertEqual(entry?.protectedDataAtEnd, false)
+    }
+}
+
+// MARK: - RefreshDurationLog tags and dump
+
+@MainActor
+final class RefreshDurationTagTests: XCTestCase {
+
+    func testEntryWrittenBeforeTheTagsExistedStillDecodes() throws {
+        let old = #"{"date":0,"ms":12,"outcome":"success","source":"userTap","joined":false}"#
+        let e = try JSONDecoder().decode(RefreshDurationEntry.self, from: Data(old.utf8))
+        XCTAssertEqual(e.ms, 12)
+        XCTAssertNil(e.appStateStart)
+        XCTAssertNil(e.protectedDataAtEnd)
+    }
+
+    func testTagsRoundTrip() throws {
+        let e = RefreshDurationEntry(date: Date(timeIntervalSince1970: 1), ms: 5, outcome: "timeout",
+                                     source: "observer", joined: true, appStateStart: "background",
+                                     appStateEnd: "background", protectedDataAtStart: true, protectedDataAtEnd: false)
+        let back = try JSONDecoder().decode(RefreshDurationEntry.self, from: JSONEncoder().encode(e))
+        XCTAssertEqual(back, e)
+    }
+
+    private func entry(_ ms: Int, _ outcome: String = "success", start: String = "active", end: String = "active",
+                       pdStart: Bool = true, pdEnd: Bool = true) -> RefreshDurationEntry {
+        RefreshDurationEntry(date: Date(timeIntervalSince1970: Double(ms)), ms: ms, outcome: outcome,
+                             source: "userTap", joined: false, appStateStart: start, appStateEnd: end,
+                             protectedDataAtStart: pdStart, protectedDataAtEnd: pdEnd)
+    }
+
+    func testSummaryCountsProtectedDataExitsAndKeepsThemOutOfThePercentiles() {
+        var entries = (1...8).map { entry($0 * 100) }
+        entries.append(entry(0, "protectedDataUnavailable", start: "background", pdStart: false, pdEnd: false))
+        entries.append(entry(0, "protectedDataUnavailable", start: "background", pdStart: false, pdEnd: false))
+        entries.append(entry(900, "timeout", end: "background"))
+
+        let s = RefreshDurationLog.summary(of: entries)
+        XCTAssertEqual(s.count, 11)
+        XCTAssertEqual(s.protectedDataUnavailable, 2)
+        XCTAssertEqual(s.timeouts, 1)
+        XCTAssertEqual(s.max, 900)
+        XCTAssertEqual(s.p50, 500, "nine timed entries: 100...800 and 900; 0 ms exits are not in the percentiles")
+        XCTAssertEqual(s.backgroundOrLocked, 3, "two locked exits plus the run that ended in the background")
+    }
+
+    func testDumpLineReportsTheProtectedDataExitCount() {
+        let key = RefreshDurationLog.key
+        let suite = UserDefaults(suiteName: SharedStore.appGroupID)
+        let saved = suite?.data(forKey: key)
+        defer { if let saved { suite?.set(saved, forKey: key) } else { suite?.removeObject(forKey: key) } }
+        suite?.removeObject(forKey: key)
+
+        RefreshDurationLog.record(entry(0, "protectedDataUnavailable", pdStart: false, pdEnd: false))
+        RefreshDurationLog.record(entry(250))
+        let line = RefreshDurationLog.dumpRefreshDurations()
+        XCTAssertTrue(line.contains("protectedDataUnavailable=1"), line)
+        XCTAssertTrue(line.contains("backgroundOrLocked=1"), line)
+        XCTAssertTrue(line.contains("count=2"), line)
+    }
+}

@@ -29,6 +29,8 @@ final class RefreshController {
         case failed
         case timedOut
         case superseded
+        /// Exited before fetching: the device is locked, so HealthKit data is inaccessible.
+        case protectedDataUnavailable
     }
 
     private(set) var isRefreshing = false
@@ -38,14 +40,20 @@ final class RefreshController {
 
     private let timeoutSeconds: TimeInterval
     private let abandonInFlight: @MainActor () -> Void
+    private let backgroundWork: BackgroundWork
+    private let stateProvider: @MainActor () -> AppStateSnapshot
     private var generation = 0
 
     /// - Parameter abandonInFlight: called on timeout so the shared HealthKit fetch is dropped and the
     ///   next refresh starts a new one instead of rejoining the hung one.
     init(timeoutSeconds: TimeInterval = RefreshTuning.refreshTimeoutSeconds,
-         abandonInFlight: @escaping @MainActor () -> Void = {}) {
+         abandonInFlight: @escaping @MainActor () -> Void = {},
+         backgroundWork: BackgroundWork = .shared,
+         stateProvider: @escaping @MainActor () -> AppStateSnapshot = { AppStateSnapshot.current() }) {
         self.timeoutSeconds = timeoutSeconds
         self.abandonInFlight = abandonInFlight
+        self.backgroundWork = backgroundWork
+        self.stateProvider = stateProvider
     }
 
     /// Invalidates the run in flight: its result will be dropped when (if) it arrives.
@@ -68,11 +76,31 @@ final class RefreshController {
             if source == .userTap { refreshNote = "Already refreshing…" }
             return .skippedAlreadyRefreshing
         }
+
+        // Locked device: HealthKit data is inaccessible, so a fetch could only hang. Exit early, as its
+        // own outcome. Read on the main actor (this type is MainActor-isolated).
+        let startState = stateProvider()
+        guard startState.protectedDataAvailable else {
+            #if DEBUG
+            RefreshDurationLog.record(RefreshDurationEntry(
+                date: now, ms: 0, outcome: RefreshDurationLog.protectedDataUnavailableOutcome,
+                source: source.rawValue, joined: false,
+                appStateStart: startState.appState, appStateEnd: startState.appState,
+                protectedDataAtStart: false, protectedDataAtEnd: false))
+            #endif
+            return .protectedDataUnavailable
+        }
+
         isRefreshing = true
         errorText = nil
         refreshNote = nil
         generation += 1
         let myGeneration = generation
+
+        // Keep the process alive through the fetch and the apply; if the system expires it first, drop the
+        // in-flight fetch so the next refresh starts clean. Ended exactly once on every path out.
+        let backgroundID = backgroundWork.begin(name: "refresh") { [abandonInFlight] in abandonInFlight() }
+        defer { backgroundWork.end(backgroundID) }
 
         let timeout = timeoutSeconds
         #if DEBUG
@@ -110,6 +138,7 @@ final class RefreshController {
         // A newer run (or an explicit supersede) owns the state now.
         #if DEBUG
         // Wall-clock from authorization + fetch start to completion, before apply runs.
+        let endState = stateProvider()
         let outcomeName: String = {
             switch result {
             case .success: return "success"
@@ -121,7 +150,11 @@ final class RefreshController {
             ms: RefreshDurationLog.milliseconds(started.duration(to: clock.now)),
             outcome: outcomeName,
             source: source.rawValue,
-            joined: probe?.joined ?? false
+            joined: probe?.joined ?? false,
+            appStateStart: startState.appState,
+            appStateEnd: endState.appState,
+            protectedDataAtStart: startState.protectedDataAvailable,
+            protectedDataAtEnd: endState.protectedDataAvailable
         ))
         #endif
 

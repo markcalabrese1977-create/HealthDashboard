@@ -56,29 +56,51 @@ struct HealthDashboardApp: App {
             }
 
             let query = HKObserverQuery(sampleType: type, predicate: nil) { _, completionHandler, error in
+                // The completion handler is called exactly once on EVERY path (error, early exit, normal
+                // finish): after the work, or after ObserverTuning.completionTimeoutSeconds, whichever
+                // comes first. HealthKit may stop delivering if it is never called.
+                let gate = ObserverCompletionGate(completion: completionHandler)
                 guard error == nil else {
-                    completionHandler()
+                    gate.complete(.error)
                     return
                 }
-
-                // ✅ Call completionHandler immediately — iOS requires this within ~10 seconds
-                // or it will permanently stop background delivery for this type.
-                // The actual fetch work happens independently in a detached task.
-                completionHandler()
+                gate.armTimeout(seconds: ObserverTuning.completionTimeoutSeconds)
 
                 Task.detached(priority: .utility) {
+                    defer { gate.complete(.work) }
+
+                    // Locked device: protected health data is inaccessible and a fetch could only hang.
+                    let startState = await AppStateSnapshot.current()
                     #if DEBUG
                     // Duration of the observer-path fetch, logged like the UI path (no timeout here).
                     let clock = ContinuousClock()
                     let started = clock.now
                     var joined = false
                     func logDuration(_ outcome: String) async {
+                        let endState = await AppStateSnapshot.current()
                         await RefreshDurationLog.record(RefreshDurationEntry(
                             date: Date(),
                             ms: RefreshDurationLog.milliseconds(started.duration(to: clock.now)),
-                            outcome: outcome, source: RefreshSource.observer.rawValue, joined: joined))
+                            outcome: outcome, source: RefreshSource.observer.rawValue, joined: joined,
+                            appStateStart: startState.appState, appStateEnd: endState.appState,
+                            protectedDataAtStart: startState.protectedDataAvailable,
+                            protectedDataAtEnd: endState.protectedDataAvailable))
                     }
                     #endif
+                    guard startState.protectedDataAvailable else {
+                        #if DEBUG
+                        await logDuration(RefreshDurationLog.protectedDataUnavailableOutcome)
+                        #endif
+                        gate.complete(.earlyExit)
+                        return
+                    }
+
+                    // Hold a background task assertion around the fetch and the saves.
+                    let backgroundID = await BackgroundWork.shared.begin(name: "observer-fetch") {
+                        HealthKitManager.shared.abandonInFlightLast28DaysFetch()
+                    }
+
+                    func work() async {
                     do {
                         try await HealthKitManager.shared.requestAuthorization()
                         let points: [DailyHealthPoint]
@@ -167,6 +189,9 @@ struct HealthDashboardApp: App {
                     } catch {
                         print("⚠️ Background HealthKit fetch failed: \(error)")
                     }
+                    }
+                    await work()
+                    await BackgroundWork.shared.end(backgroundID)
                 }
             }
 
