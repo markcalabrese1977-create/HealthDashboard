@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 // MARK: - Weekly summary model
 
@@ -106,6 +107,12 @@ struct WeeklySummary {
                 unit: "br/min", higherIsBetter: false, formatDigits: 1
             ),
         ]
+
+        #if DEBUG
+        // One line per build; each build runs the engine once per day of the week (suppressed).
+        Logger(subsystem: "com.calabrese.HealthDashboard", category: "Weekly")
+            .log("📆 WeeklySummary.build engineRuns=\(thisWeek.count)")
+        #endif
 
         // Weekly readiness scores
         let scores: [Int] = thisWeek.map { pt in

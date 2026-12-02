@@ -38,9 +38,14 @@ struct ContentView: View {
     // completes with full history, and once when manual inputs are edited.
     @State private var readiness: ReadinessResult = .empty
 
-        private var weeklySummary: WeeklySummary? {
-            WeeklySummary.build(history: history, manual: manual)
-        }
+    // The weekly summary evaluates the engine once per day of the week, so it is built when its inputs
+    // change (see WeeklySummaryCache), never from the body.
+    @State private var weeklySummary: WeeklySummary? = nil
+    @State private var weeklyCache = WeeklySummaryCache()
+
+    private func refreshWeeklySummary() {
+        weeklySummary = weeklyCache.summary(history: history, manual: manual)
+    }
     
     private var readinessPresentation: ReadinessPresentation {
         readiness.presentation(manual: manual)
@@ -885,7 +890,10 @@ struct ContentView: View {
                 // post-fetch assignment in backfill7Days() replaces it. Cached history can still
                 // end yesterday on the first open of a day; that evaluation is shown but not persisted.
                 readiness = LiveEvaluationPolicy.evaluateForLive(history: history, manual: manual)
+                refreshWeeklySummary()
             }
+            .onChange(of: history) { _, _ in refreshWeeklySummary() }
+            .onChange(of: manual) { _, _ in refreshWeeklySummary() }
             .sheet(isPresented: $showDXAForm) {
                 DXAFormView(initial: nil) { scan in
                     SharedStore.upsertDXAScan(scan)
@@ -901,6 +909,7 @@ struct ContentView: View {
             .onChange(of: scenePhase) { _, newPhase in
                 guard newPhase == .active else { return }
                 warmRoom = SharedStore.nightContextTags().contains(.warmRoom)
+                refreshWeeklySummary()   // a new calendar day changes the week window
                 Task { await refreshIfStale(maxAgeSeconds: staleThresholdSeconds, source: .foreground) }
             }
             .task {
