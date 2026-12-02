@@ -217,7 +217,8 @@ final class RefreshSafetyTests: XCTestCase {
         XCTAssertFalse(fetched, "no fetch while protected data is unavailable")
         XCTAssertEqual(applied, 0)
         XCTAssertFalse(c.isRefreshing)
-        XCTAssertNil(c.errorText)
+        XCTAssertNil(c.errorText, "a locked-device exit shows no error")
+        XCTAssertNil(c.refreshNote, "and no note")
         XCTAssertTrue(fake.begun.isEmpty, "no background assertion for an early exit")
 
         let entry = RefreshDurationLog.load().last
@@ -284,6 +285,36 @@ final class RefreshDurationTagTests: XCTestCase {
         XCTAssertEqual(s.max, 900)
         XCTAssertEqual(s.p50, 500, "nine timed entries: 100...800 and 900; 0 ms exits are not in the percentiles")
         XCTAssertEqual(s.backgroundOrLocked, 3, "two locked exits plus the run that ended in the background")
+    }
+
+    func testInactiveIsNotCountedAsBackgroundOrLocked() {
+        let entries = [
+            entry(100, start: "inactive", end: "inactive"),                   // e.g. the permission sheet is up
+            entry(100, start: "active", end: "background"),                   // counted
+            entry(100, start: "background", end: "active"),                   // counted
+            entry(100, pdEnd: false),                                         // counted: locked at the end
+            entry(100),                                                       // active, unlocked: not counted
+        ]
+        XCTAssertEqual(RefreshDurationLog.summary(of: entries).backgroundOrLocked, 3,
+                       "background at start, background at end and locked at end count; inactive and active do not")
+    }
+
+    func testDumpListsEveryRunOverTheWatchdogThreshold() {
+        let key = RefreshDurationLog.key
+        let suite = UserDefaults(suiteName: SharedStore.appGroupID)
+        let saved = suite?.data(forKey: key)
+        defer { if let saved { suite?.set(saved, forKey: key) } else { suite?.removeObject(forKey: key) } }
+        suite?.removeObject(forKey: key)
+
+        XCTAssertEqual(RefreshDurationLog.longRunThresholdMs, 45_000)
+        RefreshDurationLog.record(entry(45_000))                              // not over
+        RefreshDurationLog.record(entry(45_001, "timeout", start: "background", end: "background", pdStart: true, pdEnd: false))
+        RefreshDurationLog.record(entry(612_000, "success", start: "active", end: "active"))
+        let lines = RefreshDurationLog.dumpRefreshDurations().split(separator: "\n").map(String.init)
+
+        XCTAssertEqual(lines.count, 3, "summary line plus the two long runs")
+        XCTAssertEqual(lines[1], "  ⏱ long: 45001 ms outcome=timeout source=userTap appState=background→background protectedData=true→false")
+        XCTAssertEqual(lines[2], "  ⏱ long: 612000 ms outcome=success source=userTap appState=active→active protectedData=true→true")
     }
 
     func testDumpLineReportsTheProtectedDataExitCount() {

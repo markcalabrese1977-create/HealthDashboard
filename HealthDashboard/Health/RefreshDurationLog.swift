@@ -36,7 +36,8 @@ struct RefreshDurationSummary: Equatable {
     var timeouts: Int
     /// Runs that exited early because protected data was unavailable (not included in p50/p90/max).
     var protectedDataUnavailable: Int = 0
-    /// Runs that started or ended outside the active app state, or with protected data unavailable.
+    /// Runs that started or ended in the "background" app state, or with protected data unavailable at
+    /// the start or end. "inactive" (e.g. the Health permission sheet is up) is not counted.
     var backgroundOrLocked: Int = 0
 }
 
@@ -70,6 +71,21 @@ enum RefreshDurationLog {
         return all
     }
 
+    static func isBackgroundOrLocked(_ e: RefreshDurationEntry) -> Bool {
+        e.appStateStart == "background" || e.appStateEnd == "background"
+            || e.protectedDataAtStart == false || e.protectedDataAtEnd == false
+    }
+
+    /// A run longer than the refresh watchdog: slow, or frozen while suspended or locked.
+    static let longRunThresholdMs = Int(RefreshTuning.refreshTimeoutSeconds * 1000)
+
+    static func longRunLine(_ e: RefreshDurationEntry) -> String {
+        func tri<T>(_ a: T?, _ b: T?) -> String { "\(a.map { "\($0)" } ?? "nil")→\(b.map { "\($0)" } ?? "nil")" }
+        return "  ⏱ long: \(e.ms) ms outcome=\(e.outcome) source=\(e.source)"
+            + " appState=\(tri(e.appStateStart, e.appStateEnd))"
+            + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
+    }
+
     /// Nearest-rank percentiles over the stored entries.
     static func summary(of entries: [RefreshDurationEntry]) -> RefreshDurationSummary {
         let timed = entries.filter { $0.outcome != RefreshDurationLog.protectedDataUnavailableOutcome }
@@ -86,18 +102,18 @@ enum RefreshDurationLog {
             max: sorted.last ?? 0,
             timeouts: entries.filter { $0.outcome == "timeout" }.count,
             protectedDataUnavailable: entries.count - timed.count,
-            backgroundOrLocked: entries.filter { e in
-                [e.appStateStart, e.appStateEnd].contains { $0 != nil && $0 != "active" }
-                    || e.protectedDataAtStart == false || e.protectedDataAtEnd == false
-            }.count
+            backgroundOrLocked: entries.filter(isBackgroundOrLocked).count
         )
     }
 
     @discardableResult
     static func dumpRefreshDurations() -> String {
-        let s = summary(of: load())
-        let line = "⏱ refreshDurations: count=\(s.count) p50=\(s.p50) ms p90=\(s.p90) ms max=\(s.max) ms timeouts=\(s.timeouts)"
+        let entries = load()
+        let s = summary(of: entries)
+        var line = "⏱ refreshDurations: count=\(s.count) p50=\(s.p50) ms p90=\(s.p90) ms max=\(s.max) ms timeouts=\(s.timeouts)"
             + " protectedDataUnavailable=\(s.protectedDataUnavailable) backgroundOrLocked=\(s.backgroundOrLocked)"
+        // Every run over the watchdog threshold, so frozen runs can be told apart from slow ones.
+        for e in entries where e.ms > longRunThresholdMs { line += "\n" + longRunLine(e) }
         print(line)
         return line
     }
