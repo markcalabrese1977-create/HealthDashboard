@@ -80,7 +80,8 @@ final class RefreshPipeline {
         let clock = ContinuousClock()
         let started = clock.now
         let outcome = run(points: points, generation: generation, source: source)
-        let ms = RefreshDurationLog.milliseconds(started.duration(to: clock.now))
+        let elapsed = started.duration(to: clock.now).components
+        let ms = Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)
         lastIngestMs = ms
         #if DEBUG
         let kind: String
