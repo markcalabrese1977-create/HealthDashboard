@@ -67,7 +67,7 @@ struct HealthDashboardWidgetEntryView: View {
 
     private var readinessLine: String {
         guard let projection else { return "No data yet" }
-        if isStale { return "Not updated today" }
+        if isStale { return "Stale" }   // small only; the time beside it says since when
         return "\(projection.truth.title) · \(projection.flagCount) flag" + (projection.flagCount == 1 ? "" : "s")
     }
 
