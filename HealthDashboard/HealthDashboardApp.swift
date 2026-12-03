@@ -81,7 +81,7 @@ struct HealthDashboardApp: App {
                     let clock = ContinuousClock()
                     let started = clock.now
                     var joined = false
-                    func logDuration(_ outcome: String) async {
+                    func logDuration(_ outcome: String, error: Error? = nil) async {
                         let endState = await AppStateSnapshot.current()
                         await RefreshDurationLog.record(RefreshDurationEntry(
                             date: Date(),
@@ -89,7 +89,10 @@ struct HealthDashboardApp: App {
                             outcome: outcome, source: RefreshSource.observer.rawValue, joined: joined,
                             appStateStart: startState.appState, appStateEnd: endState.appState,
                             protectedDataAtStart: startState.protectedDataAvailable,
-                            protectedDataAtEnd: endState.protectedDataAvailable))
+                            protectedDataAtEnd: endState.protectedDataAvailable,
+                            // nil = nobody has called the handler yet, so the work is the one finishing it.
+                            completedBy: (gate.completedBy ?? .work).rawValue,
+                            errorDescription: error.map(RefreshDurationLog.describe)))
                     }
                     #endif
                     switch ObserverPreflight.decide(protectedDataAvailable: startState.protectedDataAvailable,
@@ -97,17 +100,19 @@ struct HealthDashboardApp: App {
                     case .proceed:
                         break
                     case .protectedDataUnavailable:
+                        gate.complete(.earlyExit)
                         #if DEBUG
                         await logDuration(RefreshDurationLog.protectedDataUnavailableOutcome)
                         #endif
-                        gate.complete(.earlyExit)
                         return
                     case .authorizationNeeded:
                         #if DEBUG
                         print("🔐 Background delivery skipped: authorization request status=\(String(describing: requestStatus))")
-                        await logDuration(ObserverPreflight.authorizationNeededOutcome)
                         #endif
                         gate.complete(.earlyExit)
+                        #if DEBUG
+                        await logDuration(ObserverPreflight.authorizationNeededOutcome)
+                        #endif
                         return
                     }
 
@@ -129,7 +134,7 @@ struct HealthDashboardApp: App {
                                                             generation: fetched.generation, source: .observer)
                     } catch {
                         #if DEBUG
-                        await logDuration("error")
+                        await logDuration("error", error: error)
                         #endif
                         print("⚠️ Background HealthKit fetch failed: \(error)")
                     }

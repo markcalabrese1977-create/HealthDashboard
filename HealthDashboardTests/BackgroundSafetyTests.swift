@@ -313,9 +313,52 @@ final class RefreshDurationTagTests: XCTestCase {
         let lines = RefreshDurationLog.dumpRefreshDurations().split(separator: "\n").map(String.init)
 
         XCTAssertEqual(lines.count, 4, "summary line, the two long runs, and the one background run")
-        XCTAssertEqual(lines[1], "  ⏱ long: 45001 ms outcome=timeout source=userTap appState=background→background protectedData=true→false")
-        XCTAssertEqual(lines[2], "  ⏱ long: 612000 ms outcome=success source=userTap appState=active→active protectedData=true→true")
-        XCTAssertEqual(lines[3], "  ⏱ background: 45001 ms outcome=timeout source=userTap joined=false appState=background→background protectedData=true→false")
+        XCTAssertEqual(lines[1], "  ⏱ long: 45001 ms outcome=timeout source=userTap appState=background→background protectedData=true→false" + " at=\(RefreshDurationLog.timestamp(Date(timeIntervalSince1970: 45001)))")
+        XCTAssertEqual(lines[2], "  ⏱ long: 612000 ms outcome=success source=userTap appState=active→active protectedData=true→true" + " at=\(RefreshDurationLog.timestamp(Date(timeIntervalSince1970: 612000)))")
+        XCTAssertEqual(lines[3], "  ⏱ background: 45001 ms outcome=timeout source=userTap joined=false appState=background→background protectedData=true→false" + " at=\(RefreshDurationLog.timestamp(Date(timeIntervalSince1970: 45001)))")
+    }
+
+    func testDumpSummaryLineCarriesTheLocalDateAndTime() {
+        let key = RefreshDurationLog.key
+        let suite = UserDefaults(suiteName: SharedStore.appGroupID)
+        let saved = suite?.data(forKey: key)
+        defer { if let saved { suite?.set(saved, forKey: key) } else { suite?.removeObject(forKey: key) } }
+        suite?.removeObject(forKey: key)
+
+        let line = RefreshDurationLog.dumpRefreshDurations()
+        let stamp = line.components(separatedBy: " at=").last ?? ""
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
+        let parsed = f.date(from: stamp)
+        XCTAssertNotNil(parsed, "unparseable timestamp: \(stamp)")
+        XCTAssertLessThan(abs(parsed?.timeIntervalSinceNow ?? 9999), 60)
+    }
+
+    func testObserverEntryKeepsCompletedByAndErrorAndPrintsThem() {
+        var e = entry(900, "error", start: "background", end: "background")
+        e.completedBy = "timeout"
+        e.errorDescription = "HKError: Protected health data is inaccessible"
+        XCTAssertEqual(RefreshDurationLog.line(e),
+                       "⏱ refresh: 900 ms, outcome=error, source=userTap, joined=false completedBy=timeout error=HKError: Protected health data is inaccessible")
+        XCTAssertTrue(RefreshDurationLog.backgroundLine(e).contains("completedBy=timeout error=HKError"))
+
+        // Round trip through the ring buffer, and an old entry without the fields still decodes.
+        let data = try! JSONEncoder().encode([e])
+        XCTAssertEqual(try! JSONDecoder().decode([RefreshDurationEntry].self, from: data).first?.completedBy, "timeout")
+        let old = #"[{"date":0,"ms":5,"outcome":"success","source":"userTap","joined":false}]"#.data(using: .utf8)!
+        let decoded = try! JSONDecoder().decode([RefreshDurationEntry].self, from: old).first
+        XCTAssertNil(decoded?.completedBy)
+        XCTAssertNil(decoded?.errorDescription)
+    }
+
+    func testDescribeIsOneLineAndBounded() {
+        struct Boom: LocalizedError { var errorDescription: String? { String(repeating: "x\n", count: 300) } }
+        let text = RefreshDurationLog.describe(Boom())
+        XCTAssertFalse(text.contains("\n"))
+        XCTAssertLessThanOrEqual(text.count, 201)
+        XCTAssertTrue(text.hasPrefix("Boom: "))
     }
 
     func testDumpListsEveryBackgroundOrLockedRunWithItsFlags() {
@@ -333,8 +376,8 @@ final class RefreshDurationTagTests: XCTestCase {
 
         XCTAssertTrue(lines[0].contains("backgroundOrLocked=2"), lines[0])
         XCTAssertEqual(lines.count, 3, "summary plus one line per background-or-locked run (inactive and active are not listed)")
-        XCTAssertEqual(lines[1], "  ⏱ background: 210 ms outcome=success source=userTap joined=false appState=background→active protectedData=true→true")
-        XCTAssertEqual(lines[2], "  ⏱ background: 0 ms outcome=protectedDataUnavailable source=userTap joined=false appState=background→background protectedData=false→false")
+        XCTAssertEqual(lines[1], "  ⏱ background: 210 ms outcome=success source=userTap joined=false appState=background→active protectedData=true→true" + " at=\(RefreshDurationLog.timestamp(Date(timeIntervalSince1970: 210)))")
+        XCTAssertEqual(lines[2], "  ⏱ background: 0 ms outcome=protectedDataUnavailable source=userTap joined=false appState=background→background protectedData=false→false" + " at=\(RefreshDurationLog.timestamp(Date(timeIntervalSince1970: 0)))")
     }
 
     func testDumpLineReportsTheProtectedDataExitCount() {

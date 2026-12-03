@@ -145,6 +145,7 @@ final class RefreshController {
             case .failure(let e): if case RefreshError.timedOut = e { return "timeout" } else { return "error" }
             }
         }()
+        let failure: String? = { if case .failure(let e) = result, outcomeName == "error" { return RefreshDurationLog.describe(e) } else { return nil } }()
         RefreshDurationLog.record(RefreshDurationEntry(
             date: now,
             ms: RefreshDurationLog.milliseconds(started.duration(to: clock.now)),
@@ -154,7 +155,8 @@ final class RefreshController {
             appStateStart: startState.appState,
             appStateEnd: endState.appState,
             protectedDataAtStart: startState.protectedDataAvailable,
-            protectedDataAtEnd: endState.protectedDataAvailable
+            protectedDataAtEnd: endState.protectedDataAvailable,
+            errorDescription: failure
         ))
         #endif
 

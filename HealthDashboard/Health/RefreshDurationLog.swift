@@ -28,6 +28,11 @@ struct RefreshDurationEntry: Codable, Equatable {
     var appStateEnd: String? = nil
     var protectedDataAtStart: Bool? = nil
     var protectedDataAtEnd: Bool? = nil
+    /// Observer entries only: who called the HealthKit completion handler, as of this record
+    /// (ObserverCompletionGate.Reason: work | timeout | earlyExit | error).
+    var completedBy: String? = nil
+    /// Entries with outcome=error: the error that ended the run.
+    var errorDescription: String? = nil
 }
 
 struct RefreshDurationSummary: Equatable {
@@ -58,7 +63,31 @@ enum RefreshDurationLog {
     }
 
     static func line(_ e: RefreshDurationEntry) -> String {
-        "⏱ refresh: \(e.ms) ms, outcome=\(e.outcome), source=\(e.source), joined=\(e.joined)"
+        "⏱ refresh: \(e.ms) ms, outcome=\(e.outcome), source=\(e.source), joined=\(e.joined)" + extras(e)
+    }
+
+    /// " completedBy=…" and " error=…", only when present (so lines for other entries are unchanged).
+    private static func extras(_ e: RefreshDurationEntry) -> String {
+        var s = ""
+        if let c = e.completedBy { s += " completedBy=\(c)" }
+        if let d = e.errorDescription { s += " error=\(d)" }
+        return s
+    }
+
+    /// A short, single-line description of an error for the log.
+    static func describe(_ error: Error) -> String {
+        let text = "\(type(of: error)): \(error.localizedDescription)"
+            .replacingOccurrences(of: "\n", with: " ")
+        return text.count > 200 ? String(text.prefix(200)) + "…" : text
+    }
+
+    /// Local date and time, e.g. "2026-12-02 19:23:47 EST".
+    static func timestamp(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
+        return f.string(from: date)
     }
 
     static func record(_ entry: RefreshDurationEntry) {
@@ -88,6 +117,7 @@ enum RefreshDurationLog {
         return "  ⏱ long: \(e.ms) ms outcome=\(e.outcome) source=\(e.source)"
             + " appState=\(tri(e.appStateStart, e.appStateEnd))"
             + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
+            + extras(e) + " at=\(timestamp(e.date))"
     }
 
     /// One line per run that started or ended in the background (or with protected data unavailable):
@@ -97,6 +127,7 @@ enum RefreshDurationLog {
         return "  ⏱ background: \(e.ms) ms outcome=\(e.outcome) source=\(e.source) joined=\(e.joined)"
             + " appState=\(tri(e.appStateStart, e.appStateEnd))"
             + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
+            + extras(e) + " at=\(timestamp(e.date))"
     }
 
     /// Nearest-rank percentiles over the stored entries.
@@ -127,7 +158,7 @@ enum RefreshDurationLog {
         let s = summary(of: entries)
         var line = "⏱ refreshDurations: count=\(s.count) p50=\(s.p50) ms p90=\(s.p90) ms max=\(s.max) ms timeouts=\(s.timeouts)"
             + " protectedDataUnavailable=\(s.protectedDataUnavailable) authorizationNeeded=\(s.authorizationNeeded)"
-            + " backgroundOrLocked=\(s.backgroundOrLocked)"
+            + " backgroundOrLocked=\(s.backgroundOrLocked) at=\(timestamp(Date()))"
         // Every run over the watchdog threshold, so frozen runs can be told apart from slow ones.
         for e in entries where e.ms > longRunThresholdMs { line += "\n" + longRunLine(e) }
         // Every run that touched the background or a locked device, same set as backgroundOrLocked.
