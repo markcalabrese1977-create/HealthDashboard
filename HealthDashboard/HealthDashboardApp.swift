@@ -65,6 +65,21 @@ struct HealthDashboardApp: App {
                 let gate = ObserverCompletionGate(completion: completionHandler)
                 guard error == nil else {
                     gate.complete(.error)
+                    #if DEBUG
+                    // No fetch is attempted; record that HealthKit itself reported an error.
+                    let described = error.map(RefreshDurationLog.describe)
+                    Task { @MainActor in
+                        let state = AppStateSnapshot.current()
+                        RefreshDurationLog.record(RefreshDurationEntry(
+                            date: Date(), ms: 0, outcome: RefreshDurationLog.observerErrorOutcome,
+                            source: RefreshSource.observer.rawValue, joined: false,
+                            appStateStart: state.appState, appStateEnd: state.appState,
+                            protectedDataAtStart: state.protectedDataAvailable,
+                            protectedDataAtEnd: state.protectedDataAvailable,
+                            completedBy: ObserverCompletionGate.Reason.error.rawValue,
+                            errorDescription: described))
+                    }
+                    #endif
                     return
                 }
                 gate.armTimeout(seconds: ObserverTuning.completionTimeoutSeconds)

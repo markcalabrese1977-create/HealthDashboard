@@ -353,6 +353,19 @@ final class RefreshDurationTagTests: XCTestCase {
         XCTAssertNil(decoded?.errorDescription)
     }
 
+    func testObserverErrorEntriesAreCountedAndKeptOutOfThePercentiles() {
+        var err = entry(0, RefreshDurationLog.observerErrorOutcome)
+        err.completedBy = "error"
+        err.errorDescription = "HKError: boom"
+        let s = RefreshDurationLog.summary(of: [entry(100), entry(300), err])
+        XCTAssertEqual(s.observerErrors, 1)
+        XCTAssertEqual(s.count, 3)
+        XCTAssertEqual(s.p50, 100, "the 0 ms observer error is not a timed run")
+        XCTAssertEqual(s.max, 300)
+        XCTAssertEqual(RefreshDurationLog.line(err),
+                       "⏱ refresh: 0 ms, outcome=observerError, source=userTap, joined=false completedBy=error error=HKError: boom")
+    }
+
     func testDescribeIsOneLineAndBounded() {
         struct Boom: LocalizedError { var errorDescription: String? { String(repeating: "x\n", count: 300) } }
         let text = RefreshDurationLog.describe(Boom())

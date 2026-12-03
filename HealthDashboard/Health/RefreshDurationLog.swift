@@ -46,6 +46,8 @@ struct RefreshDurationSummary: Equatable {
     /// Runs that started or ended in the "background" app state, or with protected data unavailable at
     /// the start or end. "inactive" (e.g. the Health permission sheet is up) is not counted.
     var backgroundOrLocked: Int = 0
+    /// Observer deliveries where HealthKit itself reported an error (not in p50/p90/max).
+    var observerErrors: Int = 0
     /// Observer deliveries that exited because a permission prompt would be needed (not in p50/p90/max).
     var authorizationNeeded: Int = 0
 }
@@ -53,6 +55,8 @@ struct RefreshDurationSummary: Equatable {
 enum RefreshDurationLog {
     static let key = "debug.refreshDurations.v1"
     static let protectedDataUnavailableOutcome = "protectedDataUnavailable"
+    /// The HKObserverQuery callback itself received an error; no fetch was attempted.
+    static let observerErrorOutcome = "observerError"
     static let capacity = 50
 
     private static var defaults: UserDefaults? { UserDefaults(suiteName: SharedStore.appGroupID) }
@@ -132,7 +136,8 @@ enum RefreshDurationLog {
 
     /// Nearest-rank percentiles over the stored entries.
     static func summary(of entries: [RefreshDurationEntry]) -> RefreshDurationSummary {
-        let skipped: Set<String> = [RefreshDurationLog.protectedDataUnavailableOutcome, ObserverPreflight.authorizationNeededOutcome]
+        let skipped: Set<String> = [RefreshDurationLog.protectedDataUnavailableOutcome, ObserverPreflight.authorizationNeededOutcome,
+                                    RefreshDurationLog.observerErrorOutcome]
         let timed = entries.filter { !skipped.contains($0.outcome) }
         let sorted = timed.map(\.ms).sorted()
         func pct(_ p: Double) -> Int {
@@ -148,6 +153,7 @@ enum RefreshDurationLog {
             timeouts: entries.filter { $0.outcome == "timeout" }.count,
             protectedDataUnavailable: entries.filter { $0.outcome == RefreshDurationLog.protectedDataUnavailableOutcome }.count,
             backgroundOrLocked: entries.filter(isBackgroundOrLocked).count,
+            observerErrors: entries.filter { $0.outcome == RefreshDurationLog.observerErrorOutcome }.count,
             authorizationNeeded: entries.filter { $0.outcome == ObserverPreflight.authorizationNeededOutcome }.count
         )
     }
@@ -157,7 +163,7 @@ enum RefreshDurationLog {
         let entries = load()
         let s = summary(of: entries)
         var line = "⏱ refreshDurations: count=\(s.count) p50=\(s.p50) ms p90=\(s.p90) ms max=\(s.max) ms timeouts=\(s.timeouts)"
-            + " protectedDataUnavailable=\(s.protectedDataUnavailable) authorizationNeeded=\(s.authorizationNeeded)"
+            + " protectedDataUnavailable=\(s.protectedDataUnavailable) authorizationNeeded=\(s.authorizationNeeded) observerErrors=\(s.observerErrors)"
             + " backgroundOrLocked=\(s.backgroundOrLocked) at=\(timestamp(Date()))"
         // Every run over the watchdog threshold, so frozen runs can be told apart from slow ones.
         for e in entries where e.ms > longRunThresholdMs { line += "\n" + longRunLine(e) }
