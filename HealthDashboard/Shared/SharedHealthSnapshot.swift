@@ -489,6 +489,27 @@ struct DailyVerdictRecord: Codable, Equatable {
     }
 }
 
+// MARK: - Displayed truth from the verdict log
+//
+// The verdict log stores each day's RAW truth (before the hysteresis gate) and its load-stripped
+// rawRecoveryTruth, not the truth that was displayed. Nothing changes `truth` after the gate in
+// ReadinessEngine.evaluate(), so the displayed truth is a pure function of the day's raw truth and the
+// previous calendar day's record. This is a COPY of that gate rule (evaluate() is not touched); the
+// parity test in DisplayedTruthTests runs evaluate() on fixtures and fails if the two ever disagree.
+enum DisplayedTruth {
+    static func resolve(raw: ReadinessStatus, previous: DailyVerdictRecord?) -> ReadinessStatus {
+        // The gate acts only on a raw green day.
+        guard raw == .green else { return raw }
+        // No record for the previous day (first run, or a day the app never evaluated): held.
+        guard let previous else { return .yellow }
+        // Yesterday green: confirmed.
+        guard previous.rawTruth != .green else { return .green }
+        // Yesterday not green. If recovery alone was green, the cause was load: nothing to confirm.
+        // Otherwise the cause was recovery signals: hold one more day.
+        return previous.rawRecoveryTruth == .green ? .green : .yellow
+    }
+}
+
 // MARK: - Gate-hold / load-caution copy (single source across surfaces)
 //
 // Hysteresis "Option A" holds a raw-green day at an amber DISPLAY for one-day confirmation.

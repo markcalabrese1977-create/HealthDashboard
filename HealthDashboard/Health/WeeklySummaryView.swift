@@ -1,5 +1,4 @@
 import SwiftUI
-import os
 
 // MARK: - Weekly summary model
 
@@ -36,8 +35,32 @@ struct WeeklySummary {
     /// Training / strength load for the completed days of this week vs the same days last week.
     /// Additive: nil when there are no completed days yet or a window day is missing from history.
     var loadComparison: LoadWeekComparison? = nil
+    /// Days of the week the readiness pill is averaged over (days with no verdict-log record are dropped).
+    var scoredDays: Int = 0
+    /// Days elapsed this ISO week, Monday through today (1...7).
+    var elapsedDays: Int = 7
 
-    static func build(history: [DailyHealthPoint], manual: ManualReadinessInputs, today: Date = Date()) -> WeeklySummary? {
+    /// "n of m days", only when some elapsed day could not be scored.
+    var scoredDaysNote: String? {
+        scoredDays < elapsedDays ? "\(scoredDays) of \(elapsedDays) days" : nil
+    }
+
+    /// Days from this ISO week's Monday through `today`, inclusive.
+    static func daysElapsed(today: Date) -> Int {
+        let cal = Calendar(identifier: .iso8601)
+        guard let start = cal.dateInterval(of: .weekOfYear, for: today)?.start else { return 7 }
+        let n = (cal.dateComponents([.day], from: start, to: cal.startOfDay(for: today)).day ?? 6) + 1
+        return max(1, min(7, n))
+    }
+
+    // Internal (not private) so the log-based build in WeeklyVerdicts.swift can use it. That file is
+    // app-only; this one is also compiled into the widget extension, so it must not reference it.
+    // `scoring` maps this week's history days to the per-day scores (2 green, 1 yellow, 0 red).
+    static func assemble(
+        history: [DailyHealthPoint],
+        today: Date,
+        scoring: ([DailyHealthPoint]) -> [Int]
+    ) -> WeeklySummary? {
         guard history.count >= 7 else { return nil }
 
         let cal = Calendar(identifier: .iso8601) // Monday-anchored
@@ -108,26 +131,8 @@ struct WeeklySummary {
             ),
         ]
 
-        #if DEBUG
-        // One line per build; each build runs the engine once per day of the week (suppressed).
-        Logger(subsystem: "com.calabrese.HealthDashboard", category: "Weekly")
-            .log("📆 WeeklySummary.build engineRuns=\(thisWeek.count)")
-        #endif
-
-        // Weekly readiness scores
-        let scores: [Int] = thisWeek.map { pt in
-            let r = VerdictPersistence.withSuppressedPersistence {
-                ReadinessEngine.evaluate(
-                    history: history.filter { $0.dayISO <= pt.dayISO },
-                    manual: manual
-                )
-            }
-            switch r.truth {
-            case .green: return 2
-            case .yellow: return 1
-            case .red: return 0
-            }
-        }
+        // Weekly readiness scores (the caller decides where they come from).
+        let scores = scoring(thisWeek)
         let avgScore = scores.isEmpty ? nil : Double(scores.reduce(0, +)) / Double(scores.count)
         let readinessColor: ReadinessStatus = {
             guard let a = avgScore else { return .green }
@@ -145,7 +150,9 @@ struct WeeklySummary {
             narrative: narrative,
             avgReadinessScore: avgScore,
             readinessColor: readinessColor,
-            loadComparison: LoadWeekComparison.compute(history: history, today: today)
+            loadComparison: LoadWeekComparison.compute(history: history, today: today),
+            scoredDays: scores.count,
+            elapsedDays: daysElapsed(today: today)
         )
     }
 
@@ -403,7 +410,16 @@ struct WeeklySummaryCard: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    WeekReadinessPill(status: summary.readinessColor)
+                    // Days with no verdict-log record are dropped; say how many count when some were.
+                    if let note = summary.scoredDaysNote {
+                        Text(note)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    // No pill when no day could be scored (it would read as a verdict).
+                    if summary.avgReadinessScore != nil {
+                        WeekReadinessPill(status: summary.readinessColor)
+                    }
                 }
 
                 // Narrative

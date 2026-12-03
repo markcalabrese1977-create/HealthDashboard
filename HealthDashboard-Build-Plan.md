@@ -192,6 +192,8 @@ Display it as Apple's number **if** HealthKit exposes it. **Status: not verified
 
 - Refresh note shows the last user-tap time and can disagree with 'As of' after auto/foreground refreshes; update it on any successful refresh or auto-hide after ~60 s.
 
+- Weekly card: replace the `.empty` equality check in `WeeklyVerdictInput.todayTruth` with an explicit last-evaluated-day value carried with the live result (the day of the history it was evaluated on), so "is this today's verdict" no longer depends on the result differing from the placeholder.
+
 ### Decisions
 
 - `diagnostic/verdict-write-trace-rebased` — parked; persistManual stale-write fixed in 3701b53, trace no longer needed. Delete after 30 days if unused. (Parked 2026-11-17. The old `origin/diagnostic/verdict-write-trace` `bfeee36` was deleted after `git cherry` showed its patch already in `-rebased`; the local branch now tracks `-rebased`.)
