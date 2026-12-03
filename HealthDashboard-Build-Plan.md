@@ -193,6 +193,8 @@ Display it as Apple's number **if** HealthKit exposes it. **Status: not verified
 - Refresh note shows the last user-tap time and can disagree with 'As of' after auto/foreground refreshes; update it on any successful refresh or auto-hide after ~60 s.
 
 - Weekly card: replace the `.empty` equality check in `WeeklyVerdictInput.todayTruth` with an explicit last-evaluated-day value carried with the live result (the day of the history it was evaluated on), so "is this today's verdict" no longer depends on the result differing from the placeholder.
+- A refresh after midnight on thin overnight data (the new day's point has little or no sleep/HRV/RHR yet) is treated as a current verdict by the widget freshness rule. Defining a complete night is deferred to the engine work.
+- The Watch complication has the same staleness gap as the iPhone widget had: `WatchPayload` carries only `updatedAt` (no verdict day), its timeline is one entry with a 12 h policy, and it shows no time or staleness state.
 
 ### Decisions
 

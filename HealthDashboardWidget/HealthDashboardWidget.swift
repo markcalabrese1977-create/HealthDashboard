@@ -13,13 +13,19 @@ struct Provider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<SimpleEntry>) -> Void) {
-        let entry = SimpleEntry(date: Date(), projection: SharedStore.loadWidgetProjection())
+        let now = Date()
+        let projection = SharedStore.loadWidgetProjection()
+        // One entry for now and one at the next local midnight. Both carry the same projection; the
+        // midnight entry renders stale because freshness is judged against the entry's own date. It only
+        // shows if no reload happens first, which is exactly when the verdict would otherwise look current.
+        let entries = WidgetFreshness.entryDates(now: now, hasProjection: projection != nil)
+            .map { SimpleEntry(date: $0, projection: projection) }
 
         // Refresh every 30 minutes
         let nextUpdate = Calendar.current.date(byAdding: .minute, value: 30, to: Date())
             ?? Date().addingTimeInterval(1800)
 
-        completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+        completion(Timeline(entries: entries, policy: .after(nextUpdate)))
     }
 }
 
@@ -54,22 +60,31 @@ struct HealthDashboardWidgetEntryView: View {
     private var hrvSeries: [Double?] { projection?.hrvSeries ?? [] }
     private var sleepSeries: [Double?] { projection?.sleepSeries ?? [] }
 
+    // Current only when the verdict is for the day of THIS entry (the midnight entry is judged at midnight).
+    private var freshness: WidgetFreshness.State { WidgetFreshness.state(projection: projection, at: entry.date) }
+    private var isStale: Bool { freshness == .stale }
+    private var asOfText: String? { WidgetFreshness.asOfLabel(projection: projection, state: freshness) }
+
     private var readinessLine: String {
         guard let projection else { return "No data yet" }
+        if isStale { return "Not updated today" }
         return "\(projection.truth.title) · \(projection.flagCount) flag" + (projection.flagCount == 1 ? "" : "s")
     }
 
-    private var statusPillText: String { projection?.truth.title ?? "—" }
+    private var statusPillText: String {
+        if isStale { return "Stale" }
+        return projection?.truth.title ?? "—"
+    }
 
     // Layout tuning (keeps it from “jumping”)
     private var outerPadding: CGFloat { isSmall ? 10 : 12 }
-    private var stackSpacing: CGFloat { isSmall ? 4 : 6 }
+    private var stackSpacing: CGFloat { isSmall ? 3 : 6 }
     private var rowSpacing: CGFloat { isSmall ? 1 : 2 }
 
     private var labelFont: Font { isSmall ? .caption2 : .caption }
     private var valueFont: Font {
         isSmall
-        ? .system(size: 24, weight: .bold)
+        ? .system(size: 22, weight: .bold)
         : .system(size: 30, weight: .bold)
     }
 
@@ -103,6 +118,15 @@ struct HealthDashboardWidgetEntryView: View {
             metricRow(label: "Sleep",
                       value: projection.map { String(format: "%.1f h", $0.sleepHours) } ?? "—",
                       series: sleepSeries)
+
+            if let asOfText {
+                Text(asOfText)
+                    .font(.caption2)
+                    .foregroundStyle(labelColor)
+                    .shadow(color: inkShadow, radius: shadowRadius, x: 0, y: 1)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
         }
         .padding(outerPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -183,8 +207,8 @@ struct HealthDashboardWidgetEntryView: View {
     }
 
     private var pillBackground: Color {
-        guard let truth = projection?.truth else {
-            return Color(.systemGray).opacity(0.22)   // no projection yet — neutral, not a guessed verdict
+        guard let truth = projection?.truth, !isStale else {
+            return Color(.systemGray).opacity(0.22)   // no projection yet, or a stale verdict: neutral, not a guessed verdict
         }
         switch truth {
         case .green: return Color(.systemGreen).opacity(0.22)
@@ -209,6 +233,7 @@ struct HealthDashboardWidgetEntryView: View {
                     .shadow(color: inkShadow, radius: shadowRadius, x: 0, y: 1)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .opacity(isStale ? 0.45 : 1)   // stale: dim the values (the sparklines stay)
             }
 
             Spacer(minLength: 6)
