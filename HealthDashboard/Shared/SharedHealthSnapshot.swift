@@ -676,7 +676,100 @@ struct WidgetProjection: Codable, Equatable {
     let rhrSeries: [Double?]
     let hrvSeries: [Double?]
     let sleepSeries: [Double?]
+    /// When the projection was last written. NOT the day the verdict is for: a manual edit just after
+    /// midnight re-evaluates cached history that still ends yesterday and stamps today's time on it.
     let updatedAt: Date
+    /// The day (yyyy-MM-dd) of the last history point the engine evaluated, i.e. the day this verdict is
+    /// for. nil on projections written before this field existed; the widget treats nil as stale.
+    var verdictDayISO: String? = nil
+
+    /// The one place a projection is built, so every writer stamps the verdict day.
+    static func make(readiness: ReadinessResult, snapshot: SharedHealthSnapshot, history: [DailyHealthPoint]) -> WidgetProjection {
+        WidgetProjection(
+            truth: readiness.truth,
+            flagCount: readiness.flags.count,
+            rhr: snapshot.restingHR,
+            hrv: snapshot.hrv,
+            sleepHours: snapshot.sleepHours,
+            rhrSeries: history.suffix(28).map { $0.restingHR },
+            hrvSeries: history.suffix(28).map { $0.hrvMS },
+            sleepSeries: history.suffix(28).map { $0.sleepHours },
+            updatedAt: snapshot.updatedAt,
+            verdictDayISO: history.last?.dayISO
+        )
+    }
+}
+
+// MARK: - Widget freshness
+//
+// The widget's verdict is "current" only when it is for the local day of the entry being rendered;
+// otherwise it is "stale". Pure and shared (compiled into the widget extension and the app) so the rule,
+// the timeline dates and the labels can be tested without the widget target.
+enum WidgetFreshness {
+
+    enum State: Equatable {
+        /// No projection has ever been written.
+        case none
+        case current
+        /// The verdict is not for the entry's day, or its day is unknown (a nil verdictDayISO).
+        case stale
+    }
+
+    static func dayISO(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
+    }
+
+    /// `date` is the ENTRY's date, not now: a later entry renders against its own day.
+    static func state(projection: WidgetProjection?, at date: Date, calendar: Calendar = .current) -> State {
+        guard let projection else { return .none }
+        guard let verdictDay = projection.verdictDayISO else { return .stale }
+        return verdictDay == dayISO(date, calendar: calendar) ? .current : .stale
+    }
+
+    /// The next local midnight strictly after `date` (DST-safe: 23 and 25 hour days).
+    static func nextMidnight(after date: Date, calendar: Calendar = .current) -> Date {
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: date) ?? date.addingTimeInterval(86_400)
+        return calendar.startOfDay(for: tomorrow)
+    }
+
+    /// Entry dates for the timeline: now, plus the next local midnight when there is something to age.
+    static func entryDates(now: Date, hasProjection: Bool, calendar: Calendar = .current) -> [Date] {
+        hasProjection ? [now, nextMidnight(after: now, calendar: calendar)] : [now]
+    }
+
+    /// "as of 9:41 PM" when current; "as of Mon 9:41 PM" when stale. The stale time is shown only when
+    /// the last write was on the verdict's own day; otherwise it would date the verdict wrongly, so only
+    /// the verdict's weekday is shown. With no verdict day (legacy projection) the last write is shown.
+    static func asOfLabel(projection: WidgetProjection?, state: State, calendar: Calendar = .current,
+                          locale: Locale = .current) -> String? {
+        guard let projection else { return nil }
+        let time = DateFormatter()
+        time.locale = locale; time.timeZone = calendar.timeZone
+        time.dateStyle = .none; time.timeStyle = .short
+        let weekday = DateFormatter()
+        weekday.locale = locale; weekday.timeZone = calendar.timeZone
+        weekday.setLocalizedDateFormatFromTemplate("EEE")
+
+        switch state {
+        case .none:
+            return nil
+        case .current:
+            return "as of \(time.string(from: projection.updatedAt))"
+        case .stale:
+            guard let verdictDay = projection.verdictDayISO else {
+                return "as of \(weekday.string(from: projection.updatedAt)) \(time.string(from: projection.updatedAt))"
+            }
+            let parts = verdictDay.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3,
+                  let day = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+            else { return "as of \(time.string(from: projection.updatedAt))" }
+            if dayISO(projection.updatedAt, calendar: calendar) == verdictDay {
+                return "as of \(weekday.string(from: day)) \(time.string(from: projection.updatedAt))"
+            }
+            return "as of \(weekday.string(from: day))"
+        }
+    }
 }
 
 // MARK: - Verdict persistence scope

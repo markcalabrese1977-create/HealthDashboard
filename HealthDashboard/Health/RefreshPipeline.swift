@@ -116,19 +116,7 @@ final class RefreshPipeline {
         var readiness = deps.evaluate(points, manual)
         deps.attachSleepQuality(&readiness, points, source)
 
-        deps.saveProjection(
-            WidgetProjection(
-                truth: readiness.truth,
-                flagCount: readiness.flags.count,
-                rhr: snapshot.restingHR,
-                hrv: snapshot.hrv,
-                sleepHours: snapshot.sleepHours,
-                rhrSeries: points.suffix(28).map { $0.restingHR },
-                hrvSeries: points.suffix(28).map { $0.hrvMS },
-                sleepSeries: points.suffix(28).map { $0.sleepHours },
-                updatedAt: snapshot.updatedAt
-            )
-        )
+        deps.saveProjection(WidgetProjection.make(readiness: readiness, snapshot: snapshot, history: points))
 
         sendWatchIfChanged(readiness: readiness, points: points, now: now)
         deps.reloadTimelines()
