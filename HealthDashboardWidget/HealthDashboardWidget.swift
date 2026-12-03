@@ -78,13 +78,13 @@ struct HealthDashboardWidgetEntryView: View {
 
     // Layout tuning (keeps it from “jumping”)
     private var outerPadding: CGFloat { isSmall ? 10 : 12 }
-    private var stackSpacing: CGFloat { isSmall ? 3 : 6 }
+    private var stackSpacing: CGFloat { isSmall ? 4 : 6 }
     private var rowSpacing: CGFloat { isSmall ? 1 : 2 }
 
     private var labelFont: Font { isSmall ? .caption2 : .caption }
     private var valueFont: Font {
         isSmall
-        ? .system(size: 22, weight: .bold)
+        ? .system(size: 24, weight: .bold)
         : .system(size: 30, weight: .bold)
     }
 
@@ -118,15 +118,6 @@ struct HealthDashboardWidgetEntryView: View {
             metricRow(label: "Sleep",
                       value: projection.map { String(format: "%.1f h", $0.sleepHours) } ?? "—",
                       series: sleepSeries)
-
-            if let asOfText {
-                Text(asOfText)
-                    .font(.caption2)
-                    .foregroundStyle(labelColor)
-                    .shadow(color: inkShadow, radius: shadowRadius, x: 0, y: 1)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
         }
         .padding(outerPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -183,26 +174,45 @@ struct HealthDashboardWidgetEntryView: View {
         }
     }
 
+    // Title, "as of" text and pill share the one header row (no extra row: the layout was already full).
+    // When the row is too narrow the title truncates; the time and the pill never do.
     private var headerCompact: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 6) {
             Text(isSmall ? readinessLine : "Health Snapshot")
                 .font(.caption.bold())
                 .foregroundStyle(headerColor)
                 .shadow(color: inkShadow, radius: shadowRadius, x: 0, y: 1)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
+                .layoutPriority(0)
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 0)
 
-            Text(statusPillText)
-                .font(.caption2.bold())
-                .foregroundStyle(Color.white.opacity(0.92))
-                .padding(.horizontal, isSmall ? 8 : 10)
-                .padding(.vertical, isSmall ? 4 : 5)
-                .background(pillBackground)
-                .clipShape(Capsule())
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+            if let asOfText {
+                // Small is narrow: drop the "as of " prefix there (the title row is the only room for it).
+                Text(isSmall && asOfText.hasPrefix("as of ") ? String(asOfText.dropFirst(6)) : asOfText)
+                    .font(.caption2)
+                    .foregroundStyle(labelColor)
+                    .shadow(color: inkShadow, radius: shadowRadius, x: 0, y: 1)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(2)
+            }
+
+            // Small: the title already carries the verdict, so the pill is dropped to make room for the time.
+            if !isSmall {
+                Text(statusPillText)
+                    .font(.caption2.bold())
+                    .foregroundStyle(Color.white.opacity(0.92))
+                    .padding(.horizontal, isSmall ? 8 : 10)
+                    .padding(.vertical, isSmall ? 4 : 5)
+                    .background(pillBackground)
+                    .clipShape(Capsule())
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(1)
+            }
         }
     }
 
