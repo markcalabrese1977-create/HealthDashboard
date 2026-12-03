@@ -38,13 +38,20 @@ struct ContentView: View {
     // completes with full history, and once when manual inputs are edited.
     @State private var readiness: ReadinessResult = .empty
 
-    // The weekly summary evaluates the engine once per day of the week, so it is built when its inputs
-    // change (see WeeklySummaryCache), never from the body.
+    // The weekly summary is built when its inputs change (see WeeklySummaryCache), never from the body.
+    // Past days come from the verdict log and today from the live result; the engine does not run.
     @State private var weeklySummary: WeeklySummary? = nil
     @State private var weeklyCache = WeeklySummaryCache()
 
     private func refreshWeeklySummary() {
-        weeklySummary = weeklyCache.summary(history: history, manual: manual)
+        // Today is scored from the live result only when it was evaluated on history ending today (not
+        // from cached history ending yesterday, and not the .empty placeholder).
+        let todayTruth = WeeklyVerdictInput.todayTruth(
+            live: readiness, historyLastDayISO: history.last?.dayISO,
+            todayISO: LiveEvaluationPolicy.todayISO())
+        weeklySummary = weeklyCache.summary(
+            history: history,
+            verdicts: WeeklyVerdictInput(records: SharedStore.loadVerdictLog(), todayTruth: todayTruth))
     }
     
     private var readinessPresentation: ReadinessPresentation {
@@ -893,7 +900,7 @@ struct ContentView: View {
                 refreshWeeklySummary()
             }
             .onChange(of: history) { _, _ in refreshWeeklySummary() }
-            .onChange(of: manual) { _, _ in refreshWeeklySummary() }
+            .onChange(of: readiness.truth) { _, _ in refreshWeeklySummary() }   // today's live verdict
             .sheet(isPresented: $showDXAForm) {
                 DXAFormView(initial: nil) { scan in
                     SharedStore.upsertDXAScan(scan)
