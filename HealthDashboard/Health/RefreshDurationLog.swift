@@ -90,6 +90,15 @@ enum RefreshDurationLog {
             + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
     }
 
+    /// One line per run that started or ended in the background (or with protected data unavailable):
+    /// duration, outcome, source, joined, and the app-state / protected-data flags.
+    static func backgroundLine(_ e: RefreshDurationEntry) -> String {
+        func tri<T>(_ a: T?, _ b: T?) -> String { "\(a.map { "\($0)" } ?? "nil")→\(b.map { "\($0)" } ?? "nil")" }
+        return "  ⏱ background: \(e.ms) ms outcome=\(e.outcome) source=\(e.source) joined=\(e.joined)"
+            + " appState=\(tri(e.appStateStart, e.appStateEnd))"
+            + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
+    }
+
     /// Nearest-rank percentiles over the stored entries.
     static func summary(of entries: [RefreshDurationEntry]) -> RefreshDurationSummary {
         let skipped: Set<String> = [RefreshDurationLog.protectedDataUnavailableOutcome, ObserverPreflight.authorizationNeededOutcome]
@@ -121,6 +130,8 @@ enum RefreshDurationLog {
             + " backgroundOrLocked=\(s.backgroundOrLocked)"
         // Every run over the watchdog threshold, so frozen runs can be told apart from slow ones.
         for e in entries where e.ms > longRunThresholdMs { line += "\n" + longRunLine(e) }
+        // Every run that touched the background or a locked device, same set as backgroundOrLocked.
+        for e in entries where isBackgroundOrLocked(e) { line += "\n" + backgroundLine(e) }
         print(line)
         return line
     }

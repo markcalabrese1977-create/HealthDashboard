@@ -265,3 +265,58 @@ final class ObserverPreflightTests: XCTestCase {
         XCTAssertEqual(s.count, 2)
     }
 }
+
+
+// A fetch generation belongs to one HealthKit fetch: callers that join it share it, and the next fetch
+// gets a new one. That is what makes the pipeline run once per fetch and again for the next fetch.
+@MainActor
+final class FetchGenerationPipelineTests: XCTestCase {
+
+    override func tearDown() {
+        HealthKitManager.shared.last28DaysFetchOperation = nil
+        HealthKitManager.shared.abandonInFlightLast28DaysFetch()
+        super.tearDown()
+    }
+
+    func testTwoSequentialFetchesGetNewGenerationsAndRunThePipelineTwice() async throws {
+        let m = HealthKitManager.shared
+        // The test host app starts its own real fetch at launch. Drop it, so the seam below is what runs
+        // and this test never joins that fetch.
+        m.abandonInFlightLast28DaysFetch()
+        var evaluations = 0
+        let pipeline = RefreshPipeline(dependencies: .init(
+            now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            loadSnapshot: { SharedHealthSnapshot(restingHR: 60, hrv: 40, sleepHours: 7, sleepInBedHours: 7.5, updatedAt: .distantPast,
+                                                 stepsToday: 0, activeEnergyTodayKcal: 0, exerciseMinutesToday: 0,
+                                                 standHoursToday: 0, workoutCountToday: 0) },
+            saveSnapshot: { _ in },
+            saveHistory: { _ in },
+            loadManual: { .default },
+            evaluate: { _, _ in evaluations += 1; return .empty },
+            attachSleepQuality: { _, _, _ in },
+            saveProjection: { _ in },
+            sendWatch: { _ in true },
+            reloadTimelines: { }
+        ))
+        m.last28DaysFetchOperation = { [ReadinessParityTests.point(day: 28, steps: 1)] }
+
+        let first = try await m.fetchLast28DaysWithGeneration()
+        m.last28DaysFetchOperation = { [ReadinessParityTests.point(day: 28, steps: 2)] }
+        let second = try await m.fetchLast28DaysWithGeneration()
+
+        // Greater, not "+1": the host app's own observer may start a fetch in between.
+        XCTAssertGreaterThan(second.generation, first.generation, "each new fetch gets a new, higher generation")
+
+        guard case .ran = pipeline.ingest(points: first.points, generation: first.generation, source: .userTap),
+              case .ran = pipeline.ingest(points: second.points, generation: second.generation, source: .observer) else {
+            return XCTFail("both fetches must run the pipeline")
+        }
+        XCTAssertEqual(evaluations, 2, "two sequential fetches run the pipeline twice")
+
+        // A late joiner of the second fetch's generation still runs nothing.
+        guard case .alreadyIngested = pipeline.ingest(points: second.points, generation: second.generation, source: .userTap) else {
+            return XCTFail("a joiner of the same generation must not re-run")
+        }
+        XCTAssertEqual(evaluations, 2)
+    }
+}

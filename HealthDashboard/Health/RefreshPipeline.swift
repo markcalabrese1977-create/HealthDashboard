@@ -90,7 +90,7 @@ final class RefreshPipeline {
         case .emptyPoints: kind = "empty (no-op)"
         }
         let line = "⏱ ingest: \(ms) ms, \(kind), source=\(source.rawValue), generation=\(generation.map(String.init) ?? "nil")"
-        print(line)
+        // Logger only: the Xcode console mirrors os_log, so a print as well showed every line twice.
         Logger(subsystem: "com.calabrese.HealthDashboard", category: "Pipeline").log("\(line, privacy: .public)")
         #endif
         return outcome

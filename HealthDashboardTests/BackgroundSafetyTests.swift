@@ -312,9 +312,29 @@ final class RefreshDurationTagTests: XCTestCase {
         RefreshDurationLog.record(entry(612_000, "success", start: "active", end: "active"))
         let lines = RefreshDurationLog.dumpRefreshDurations().split(separator: "\n").map(String.init)
 
-        XCTAssertEqual(lines.count, 3, "summary line plus the two long runs")
+        XCTAssertEqual(lines.count, 4, "summary line, the two long runs, and the one background run")
         XCTAssertEqual(lines[1], "  ⏱ long: 45001 ms outcome=timeout source=userTap appState=background→background protectedData=true→false")
         XCTAssertEqual(lines[2], "  ⏱ long: 612000 ms outcome=success source=userTap appState=active→active protectedData=true→true")
+        XCTAssertEqual(lines[3], "  ⏱ background: 45001 ms outcome=timeout source=userTap joined=false appState=background→background protectedData=true→false")
+    }
+
+    func testDumpListsEveryBackgroundOrLockedRunWithItsFlags() {
+        let key = RefreshDurationLog.key
+        let suite = UserDefaults(suiteName: SharedStore.appGroupID)
+        let saved = suite?.data(forKey: key)
+        defer { if let saved { suite?.set(saved, forKey: key) } else { suite?.removeObject(forKey: key) } }
+        suite?.removeObject(forKey: key)
+
+        RefreshDurationLog.record(entry(120, start: "active", end: "active"))
+        RefreshDurationLog.record(entry(300, start: "inactive", end: "inactive"))
+        RefreshDurationLog.record(entry(210, start: "background", end: "active"))
+        RefreshDurationLog.record(entry(0, "protectedDataUnavailable", start: "background", end: "background", pdStart: false, pdEnd: false))
+        let lines = RefreshDurationLog.dumpRefreshDurations().split(separator: "\n").map(String.init)
+
+        XCTAssertTrue(lines[0].contains("backgroundOrLocked=2"), lines[0])
+        XCTAssertEqual(lines.count, 3, "summary plus one line per background-or-locked run (inactive and active are not listed)")
+        XCTAssertEqual(lines[1], "  ⏱ background: 210 ms outcome=success source=userTap joined=false appState=background→active protectedData=true→true")
+        XCTAssertEqual(lines[2], "  ⏱ background: 0 ms outcome=protectedDataUnavailable source=userTap joined=false appState=background→background protectedData=false→false")
     }
 
     func testDumpLineReportsTheProtectedDataExitCount() {
