@@ -34,6 +34,8 @@ struct HealthDashboardApp: App {
     }
 
     private func setupHealthKitBackgroundDelivery() {
+        // As an XCTest host the app must not start its own HealthKit observers (see AppEnvironment).
+        guard !AppEnvironment.isRunningTests else { return }
         guard HKHealthStore.isHealthDataAvailable() else { return }
 
         let quantityTypes: [HKQuantityTypeIdentifier] = [
