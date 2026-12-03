@@ -1032,6 +1032,9 @@ struct ContentView: View {
 
     // MARK: - Auto refresh helpers
     private func refreshIfStale(maxAgeSeconds: TimeInterval, source: RefreshSource) async {
+        // The launch, foreground and auto-loop refreshes all come through here. As an XCTest host the app
+        // must not start its own HealthKit fetch (see AppEnvironment). A user tap does not come through here.
+        guard !AppEnvironment.isRunningTests else { return }
         guard !refresh.isRefreshing else { return }
 
         let previousUpdatedAt = snapshot.updatedAt

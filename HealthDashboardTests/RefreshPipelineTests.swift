@@ -280,9 +280,6 @@ final class FetchGenerationPipelineTests: XCTestCase {
 
     func testTwoSequentialFetchesGetNewGenerationsAndRunThePipelineTwice() async throws {
         let m = HealthKitManager.shared
-        // The test host app starts its own real fetch at launch. Drop it, so the seam below is what runs
-        // and this test never joins that fetch.
-        m.abandonInFlightLast28DaysFetch()
         var evaluations = 0
         let pipeline = RefreshPipeline(dependencies: .init(
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
