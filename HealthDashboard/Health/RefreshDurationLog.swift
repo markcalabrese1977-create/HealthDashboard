@@ -28,6 +28,11 @@ struct RefreshDurationEntry: Codable, Equatable {
     var appStateEnd: String? = nil
     var protectedDataAtStart: Bool? = nil
     var protectedDataAtEnd: Bool? = nil
+    /// Observer entries only: who called the HealthKit completion handler, as of this record
+    /// (ObserverCompletionGate.Reason: work | timeout | earlyExit | error).
+    var completedBy: String? = nil
+    /// Entries with outcome=error: the error that ended the run.
+    var errorDescription: String? = nil
 }
 
 struct RefreshDurationSummary: Equatable {
@@ -41,6 +46,8 @@ struct RefreshDurationSummary: Equatable {
     /// Runs that started or ended in the "background" app state, or with protected data unavailable at
     /// the start or end. "inactive" (e.g. the Health permission sheet is up) is not counted.
     var backgroundOrLocked: Int = 0
+    /// Observer deliveries where HealthKit itself reported an error (not in p50/p90/max).
+    var observerErrors: Int = 0
     /// Observer deliveries that exited because a permission prompt would be needed (not in p50/p90/max).
     var authorizationNeeded: Int = 0
 }
@@ -48,6 +55,8 @@ struct RefreshDurationSummary: Equatable {
 enum RefreshDurationLog {
     static let key = "debug.refreshDurations.v1"
     static let protectedDataUnavailableOutcome = "protectedDataUnavailable"
+    /// The HKObserverQuery callback itself received an error; no fetch was attempted.
+    static let observerErrorOutcome = "observerError"
     static let capacity = 50
 
     private static var defaults: UserDefaults? { UserDefaults(suiteName: SharedStore.appGroupID) }
@@ -58,7 +67,31 @@ enum RefreshDurationLog {
     }
 
     static func line(_ e: RefreshDurationEntry) -> String {
-        "⏱ refresh: \(e.ms) ms, outcome=\(e.outcome), source=\(e.source), joined=\(e.joined)"
+        "⏱ refresh: \(e.ms) ms, outcome=\(e.outcome), source=\(e.source), joined=\(e.joined)" + extras(e)
+    }
+
+    /// " completedBy=…" and " error=…", only when present (so lines for other entries are unchanged).
+    private static func extras(_ e: RefreshDurationEntry) -> String {
+        var s = ""
+        if let c = e.completedBy { s += " completedBy=\(c)" }
+        if let d = e.errorDescription { s += " error=\(d)" }
+        return s
+    }
+
+    /// A short, single-line description of an error for the log.
+    static func describe(_ error: Error) -> String {
+        let text = "\(type(of: error)): \(error.localizedDescription)"
+            .replacingOccurrences(of: "\n", with: " ")
+        return text.count > 200 ? String(text.prefix(200)) + "…" : text
+    }
+
+    /// Local date and time, e.g. "2026-12-02 19:23:47 EST".
+    static func timestamp(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
+        return f.string(from: date)
     }
 
     static func record(_ entry: RefreshDurationEntry) {
@@ -88,6 +121,7 @@ enum RefreshDurationLog {
         return "  ⏱ long: \(e.ms) ms outcome=\(e.outcome) source=\(e.source)"
             + " appState=\(tri(e.appStateStart, e.appStateEnd))"
             + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
+            + extras(e) + " at=\(timestamp(e.date))"
     }
 
     /// One line per run that started or ended in the background (or with protected data unavailable):
@@ -97,11 +131,13 @@ enum RefreshDurationLog {
         return "  ⏱ background: \(e.ms) ms outcome=\(e.outcome) source=\(e.source) joined=\(e.joined)"
             + " appState=\(tri(e.appStateStart, e.appStateEnd))"
             + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
+            + extras(e) + " at=\(timestamp(e.date))"
     }
 
     /// Nearest-rank percentiles over the stored entries.
     static func summary(of entries: [RefreshDurationEntry]) -> RefreshDurationSummary {
-        let skipped: Set<String> = [RefreshDurationLog.protectedDataUnavailableOutcome, ObserverPreflight.authorizationNeededOutcome]
+        let skipped: Set<String> = [RefreshDurationLog.protectedDataUnavailableOutcome, ObserverPreflight.authorizationNeededOutcome,
+                                    RefreshDurationLog.observerErrorOutcome]
         let timed = entries.filter { !skipped.contains($0.outcome) }
         let sorted = timed.map(\.ms).sorted()
         func pct(_ p: Double) -> Int {
@@ -117,6 +153,7 @@ enum RefreshDurationLog {
             timeouts: entries.filter { $0.outcome == "timeout" }.count,
             protectedDataUnavailable: entries.filter { $0.outcome == RefreshDurationLog.protectedDataUnavailableOutcome }.count,
             backgroundOrLocked: entries.filter(isBackgroundOrLocked).count,
+            observerErrors: entries.filter { $0.outcome == RefreshDurationLog.observerErrorOutcome }.count,
             authorizationNeeded: entries.filter { $0.outcome == ObserverPreflight.authorizationNeededOutcome }.count
         )
     }
@@ -126,8 +163,8 @@ enum RefreshDurationLog {
         let entries = load()
         let s = summary(of: entries)
         var line = "⏱ refreshDurations: count=\(s.count) p50=\(s.p50) ms p90=\(s.p90) ms max=\(s.max) ms timeouts=\(s.timeouts)"
-            + " protectedDataUnavailable=\(s.protectedDataUnavailable) authorizationNeeded=\(s.authorizationNeeded)"
-            + " backgroundOrLocked=\(s.backgroundOrLocked)"
+            + " protectedDataUnavailable=\(s.protectedDataUnavailable) authorizationNeeded=\(s.authorizationNeeded) observerErrors=\(s.observerErrors)"
+            + " backgroundOrLocked=\(s.backgroundOrLocked) at=\(timestamp(Date()))"
         // Every run over the watchdog threshold, so frozen runs can be told apart from slow ones.
         for e in entries where e.ms > longRunThresholdMs { line += "\n" + longRunLine(e) }
         // Every run that touched the background or a locked device, same set as backgroundOrLocked.
