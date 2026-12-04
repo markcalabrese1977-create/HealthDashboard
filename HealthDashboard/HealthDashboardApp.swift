@@ -160,7 +160,8 @@ struct HealthDashboardApp: App {
                         #if DEBUG
                         // Expiry drops the fetch (its queries are stopped), so it surfaces here as a cancellation.
                         let expired = error is CancellationError || (error as? HealthKitManager.FetchError) == .abandoned
-                        await logDuration(expired ? "expired" : "error",
+                        let discarded = (error as? HealthKitManager.FetchError) == .supersededByFullFetch
+                        await logDuration(discarded ? "discarded" : (expired ? "expired" : "error"),
                                           scope: HealthKitManager.shared.lastStartedScope?.label, error: error)
                         #endif
                         print("⚠️ Background HealthKit fetch failed: \(error)")
