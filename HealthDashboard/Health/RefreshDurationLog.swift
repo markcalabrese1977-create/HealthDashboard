@@ -132,6 +132,8 @@ enum RefreshDurationLog {
         for e in entries where e.ms > longRunThresholdMs { line += "\n" + longRunLine(e) }
         // Every run that touched the background or a locked device, same set as backgroundOrLocked.
         for e in entries where isBackgroundOrLocked(e) { line += "\n" + backgroundLine(e) }
+        // Runs that started and never finished (killed, or frozen with no later finish).
+        for m in RunMarkers.unfinished() { line += "\n" + RunMarkers.line(m) }
         print(line)
         return line
     }

@@ -77,6 +77,9 @@ struct HealthDashboardApp: App {
                     // Preflight: locked device, or a permission prompt that the background cannot show.
                     // The observer never calls requestAuthorization(); it only reads the request status.
                     let startState = await AppStateSnapshot.current()
+                    // Marker first (before any HealthKit work): a run killed before it logs shows up in the dump.
+                    let markerID = RunMarkers.begin(source: RefreshSource.observer.rawValue, state: startState)
+                    defer { RunMarkers.finish(markerID) }
                     let requestStatus = try? await HealthKitManager.shared.authorizationRequestStatus()
                     #if DEBUG
                     // Duration of the observer-path fetch, logged like the UI path (no timeout here).
@@ -131,7 +134,9 @@ struct HealthDashboardApp: App {
                                                             generation: fetched.generation, source: .observer)
                     } catch {
                         #if DEBUG
-                        await logDuration("error")
+                        // Expiry drops the fetch (its queries are stopped), so it surfaces here as a cancellation.
+                        let expired = error is CancellationError || (error as? HealthKitManager.FetchError) == .abandoned
+                        await logDuration(expired ? "expired" : "error")
                         #endif
                         print("⚠️ Background HealthKit fetch failed: \(error)")
                     }
