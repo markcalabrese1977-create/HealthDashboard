@@ -1028,6 +1028,10 @@ struct ContentView: View {
         // The launch, foreground and auto-loop refreshes all come through here. As an XCTest host the app
         // must not start its own HealthKit fetch (see AppEnvironment). A user tap does not come through here.
         guard !AppEnvironment.isRunningTests else { return }
+        // A HealthKit background launch builds this view too; its launch .task must not start a
+        // foreground-source fetch that then runs unattended. The scenePhase handler covers the real
+        // transition to active.
+        guard RefreshGate.mayStart(source: source, appState: AppStateSnapshot.current().appState) else { return }
         guard !refresh.isRefreshing else { return }
 
         let previousUpdatedAt = snapshot.updatedAt

@@ -42,19 +42,57 @@ final class HealthKitManager {
     // the abandoned fetch cannot hand its late result to any caller (observer path included).
     private struct InFlightFetch {
         let generation: Int
+        let startedAt: Date
+        let scope: FetchScope
+        /// `fullCompletions` when this fetch started (see the narrow-result discard rule).
+        let fullSeqAtStart: Int
         let task: Task<[DailyHealthPoint], Error>
     }
     private var inFlightLast28DaysFetch: InFlightFetch?
     private var nextFetchGeneration = 0
     private var minValidFetchGeneration = 0
 
+    /// A fetch in flight for longer than this is not joined: it is abandoned and a new one starts. The
+    /// refresh watchdog gives up on a fetch after the same time, so anything older is stuck.
+    static let maxJoinAgeSeconds: TimeInterval = RefreshTuning.refreshTimeoutSeconds
+
+    /// The scope of the most recent fetch this manager started (for the dump). nil before the first.
+    private(set) var lastStartedScope: FetchScope?
+
+    /// Test seam: replaces the scope decision (the argument is "this caller is in the background").
+    var fetchPlanProvider: ((Bool) -> FetchPlan)?
+
+    private func fetchPlan(background: Bool) -> FetchPlan {
+        if let fetchPlanProvider { return fetchPlanProvider(background) }
+        guard background else { return .full }
+        SharedStore.performSignalCutoverIfNeeded()      // a cutover empties history: decide after it
+        let stored = SharedStore.loadHistory()
+        let scope = NarrowFetchPolicy.decide(isBackground: true, stored: stored,
+                                             lastFullFetchAt: FullFetchClock.last(), now: fetchClock())
+        return scope == .full ? .full : FetchPlan(scope: scope, stored: stored)
+    }
+
+    /// Test seam: the clock the join-age check reads.
+    var fetchClock: () -> Date = { Date() }
+
     /// Test seam: replaces the real 28-day fetch. nil in production.
     var last28DaysFetchOperation: (@Sendable () async throws -> [DailyHealthPoint])?
 
     enum FetchError: LocalizedError {
         case abandoned
-        var errorDescription: String? { "The HealthKit fetch was abandoned after a timeout." }
+        /// A full fetch completed after this narrow one started: its older nights are from before that
+        /// full fetch, so ingesting it could undo the full fetch's corrections.
+        case supersededByFullFetch
+        var errorDescription: String? {
+            switch self {
+            case .abandoned: return "The HealthKit fetch was abandoned after a timeout."
+            case .supersededByFullFetch: return "A narrow fetch was discarded: a full fetch completed after it started."
+            }
+        }
     }
+
+    /// Full fetches completed so far (successfully, and not abandoned).
+    private var fullCompletions = 0
 
     func abandonInFlightLast28DaysFetch() {
         inFlightLast28DaysFetch?.task.cancel()
@@ -175,7 +213,7 @@ final class HealthKitManager {
     // MARK: - Public fetches
 
     /// Fetch last N days INCLUDING today. Oldest -> newest.
-    func fetchLastNDays(_ days: Int) async throws -> [DailyHealthPoint] {
+    func fetchLastNDays(_ days: Int, plan: FetchPlan = .full) async throws -> [DailyHealthPoint] {
         // One-time reset: clears the 28-day history if it was built from a now-superseded
         // signal source (e.g. Apple's all-day RHR/HRV before the sleep-window cutover).
         SharedStore.performSignalCutoverIfNeeded()
@@ -188,6 +226,15 @@ final class HealthKitManager {
         let clampedDays = max(1, min(days, 90)) // safety cap
         let start = cal.startOfDay(for: cal.date(byAdding: .day, value: -(clampedDays - 1), to: now)!)
         let end = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: now)!)
+
+        // Narrow background fetch: only the two sleep-window raw-sample queries start later, at the first of
+        // the last N nights; the other nights are reused from stored history below. nil = full window.
+        var signalStart: Date? = nil
+        var recentNights: Set<String> = []
+        if case .narrow(let n) = plan.scope, clampedDays == NarrowFetchPolicy.windowDays {
+            signalStart = cal.startOfDay(for: cal.date(byAdding: .day, value: -n, to: now)!)
+            recentNights = Set(NarrowFetchPolicy.recentNights(now: now, nights: n, calendar: cal))
+        }
 
         // RHR: Apple Watch only, most recent per day
                 // fetchDailyAverage uses HKStatisticsCollectionQuery which averages all sources,
@@ -208,7 +255,7 @@ final class HealthKitManager {
         // so mutating an isolated stored property here would be a Swift 6 error.
         async let sleepWindowRHRTimed: ([String: Double], TimeInterval) = {
             let s = Date()
-            let r = try await self.fetchSleepWindowRHR(start: start, end: end)
+            let r = try await self.fetchSleepWindowRHR(start: start, end: end, signalStart: signalStart)
             return (r, Date().timeIntervalSince(s))
         }()
 
@@ -219,7 +266,7 @@ final class HealthKitManager {
         // asleep states. Parallel to hrvSecondsDict above.
         async let sleepWindowHRVTimed: ([String: Double], TimeInterval) = {
             let s = Date()
-            let r = try await self.fetchSleepWindowHRV(start: start, end: end)
+            let r = try await self.fetchSleepWindowHRV(start: start, end: end, signalStart: signalStart)
             return (r, Date().timeIntervalSince(s))
         }()
 
@@ -353,8 +400,17 @@ final class HealthKitManager {
                         mechanicalLoadRawDict
                     )
 
-        let sleepWindowRHR = sleepWindowRHRResult.0
-        let sleepWindowHRV = sleepWindowHRVResult.0
+        // A narrow fetch fills the older nights from stored history; the result is the dictionary a full
+        // fetch would have produced (see NarrowFetchPolicy.merged and its parity tests).
+        let windowDayISOs: [String] = (0..<clampedDays).map {
+            Self.isoDayString(cal.date(byAdding: .day, value: $0, to: start)!)
+        }
+        let sleepWindowRHR = signalStart == nil ? sleepWindowRHRResult.0
+            : NarrowFetchPolicy.merged(narrow: sleepWindowRHRResult.0, stored: plan.stored,
+                                       field: { $0.sleepWindowRHR }, recentNights: recentNights, windowDays: windowDayISOs)
+        let sleepWindowHRV = signalStart == nil ? sleepWindowHRVResult.0
+            : NarrowFetchPolicy.merged(narrow: sleepWindowHRVResult.0, stored: plan.stored,
+                                       field: { $0.sleepWindowHRV }, recentNights: recentNights, windowDays: windowDayISOs)
 
         #if DEBUG
         let elapsed = Date().timeIntervalSince(t0)
@@ -596,8 +652,13 @@ final class HealthKitManager {
     /// Same fetch, plus the generation of the HealthKit fetch the result came from. Every caller that
     /// joined one in-flight fetch gets the same generation, which is what lets the post-fetch pipeline
     /// run once per fetch instead of once per caller.
+    ///
+    /// `background`: the caller runs in the background, so it may use the narrow fetch (see NarrowFetch.swift).
+    /// A full-scope caller never joins a narrow fetch in flight (it needs the older nights re-read); a
+    /// narrow caller joins either.
     func fetchLast28DaysWithGeneration(
-        didJoinExisting: ((Bool) -> Void)? = nil
+        didJoinExisting: ((Bool) -> Void)? = nil,
+        background: Bool = false
     ) async throws -> (points: [DailyHealthPoint], generation: Int) {
         // This class has no explicit isolation, so under the project's
         // SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor setting it's implicitly
@@ -609,13 +670,23 @@ final class HealthKitManager {
         // Swift 6.) MainActor serialization is exactly what lets a caller that
         // arrives while a fetch is already in flight see it and join it instead
         // of starting a second concurrent HealthKit query.
-        if let existing = inFlightLast28DaysFetch {
+        if let old = inFlightLast28DaysFetch,
+           fetchClock().timeIntervalSince(old.startedAt) > Self.maxJoinAgeSeconds {
+            #if DEBUG
+            print("⏱ fetchLast28Days: in-flight fetch is older than \(Int(Self.maxJoinAgeSeconds)) s — abandoning it instead of joining")
+            #endif
+            abandonInFlightLast28DaysFetch()
+        }
+
+        // A background caller takes whatever is in flight; a full caller does not take a narrow fetch.
+        if let existing = inFlightLast28DaysFetch, background || existing.scope == .full {
             didJoinExisting?(true)
             #if DEBUG
             print("⏱ fetchLast28Days: joining in-flight fetch instead of starting a new one")
             #endif
             let value = try await existing.task.value
             guard existing.generation >= minValidFetchGeneration else { throw FetchError.abandoned }
+            try checkNotSuperseded(existing)
             return (value, existing.generation)
         }
 
@@ -623,11 +694,17 @@ final class HealthKitManager {
         let generation = nextFetchGeneration
         nextFetchGeneration += 1
         let operation = last28DaysFetchOperation
+        let plan = fetchPlan(background: background)
+        lastStartedScope = plan.scope
         let task = Task { () throws -> [DailyHealthPoint] in
             if let operation { return try await operation() }
-            return try await self.fetchLastNDays(28)
+            let points = try await self.fetchLastNDays(28, plan: plan)
+            if plan.scope == .full { FullFetchClock.mark(Date()) }
+            return points
         }
-        inFlightLast28DaysFetch = InFlightFetch(generation: generation, task: task)
+        let entry = InFlightFetch(generation: generation, startedAt: fetchClock(), scope: plan.scope,
+                                  fullSeqAtStart: fullCompletions, task: task)
+        inFlightLast28DaysFetch = entry
 
         // Only the creator clears the entry, and only its own: after an abandon a newer fetch may
         // already occupy the slot.
@@ -637,7 +714,14 @@ final class HealthKitManager {
 
         let value = try await task.value
         guard generation >= minValidFetchGeneration else { throw FetchError.abandoned }
+        if plan.scope == .full { fullCompletions += 1 }     // after the check: an abandoned fetch does not count
+        try checkNotSuperseded(entry)
         return (value, generation)
+    }
+
+    /// A narrow result is discarded if a full fetch completed after it started.
+    private func checkNotSuperseded(_ fetch: InFlightFetch) throws {
+        if fetch.scope != .full, fullCompletions > fetch.fullSeqAtStart { throw FetchError.supersededByFullFetch }
     }
 
     // MARK: - Daily Average (quantity, calendar-day)
@@ -657,7 +741,7 @@ final class HealthKitManager {
 
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
 
-        return try await withCheckedThrowingContinuation { cont in
+        return try await cancellableQuery(on: self.store) { cont in
             let query = HKStatisticsCollectionQuery(
                 quantityType: type,
                 quantitySamplePredicate: predicate,
@@ -690,7 +774,7 @@ final class HealthKitManager {
                 cont.resume(returning: out)
             }
 
-            self.store.execute(query)
+            cont.run(query)
         }
     }
     
@@ -702,7 +786,7 @@ final class HealthKitManager {
             let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
 
             do {
-                let samples: [HKQuantitySample] = try await withCheckedThrowingContinuation { cont in
+                let samples: [HKQuantitySample] = try await cancellableQuery(on: self.store) { cont in
                     let q = HKSampleQuery(
                         sampleType: type,
                         predicate: predicate,
@@ -712,7 +796,7 @@ final class HealthKitManager {
                         if let error = error { cont.resume(throwing: error); return }
                         cont.resume(returning: (samples as? [HKQuantitySample]) ?? [])
                     }
-                    self.store.execute(q)
+                    cont.run(q)
                 }
 
                 print("🩺 RHR raw samples \(dayStart) → \(dayEnd) count=\(samples.count)")
@@ -744,7 +828,7 @@ final class HealthKitManager {
         let predicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
         let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
 
-        return try await withCheckedThrowingContinuation { cont in
+        return try await cancellableQuery(on: self.store) { cont in
             let query = HKSampleQuery(
                 sampleType: type,
                 predicate: predicate,
@@ -811,7 +895,7 @@ final class HealthKitManager {
                 cont.resume(returning: out)
             }
 
-            self.store.execute(query)
+            cont.run(query)
         }
     }
     
@@ -826,7 +910,7 @@ final class HealthKitManager {
         let predicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
         let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
 
-        return try await withCheckedThrowingContinuation { cont in
+        return try await cancellableQuery(on: self.store) { cont in
             let query = HKSampleQuery(
                 sampleType: type,
                 predicate: predicate,
@@ -865,7 +949,7 @@ final class HealthKitManager {
 
                 cont.resume(returning: out)
             }
-            self.store.execute(query)
+            cont.run(query)
         }
     }
     
@@ -885,7 +969,7 @@ final class HealthKitManager {
             let predicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
             let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
 
-            return try await withCheckedThrowingContinuation { cont in
+            return try await cancellableQuery(on: self.store) { cont in
                 let query = HKSampleQuery(
                     sampleType: type,
                     predicate: predicate,
@@ -921,7 +1005,7 @@ final class HealthKitManager {
 
                     cont.resume(returning: out)
                 }
-                self.store.execute(query)
+                cont.run(query)
             }
         }
     // MARK: - Daily Most Recent (quantity)
@@ -937,7 +1021,7 @@ final class HealthKitManager {
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
         let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)] // newest first
 
-        return try await withCheckedThrowingContinuation { cont in
+        return try await cancellableQuery(on: self.store) { cont in
             let query = HKSampleQuery(
                 sampleType: type,
                 predicate: predicate,
@@ -961,7 +1045,7 @@ final class HealthKitManager {
                 cont.resume(returning: out)
             }
 
-            self.store.execute(query)
+            cont.run(query)
         }
     }
 
@@ -981,7 +1065,7 @@ final class HealthKitManager {
             let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
             let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)] // newest first
 
-            return try await withCheckedThrowingContinuation { cont in
+            return try await cancellableQuery(on: self.store) { cont in
                 let query = HKSampleQuery(
                     sampleType: type,
                     predicate: predicate,
@@ -1011,7 +1095,7 @@ final class HealthKitManager {
                     cont.resume(returning: out)
                 }
 
-                self.store.execute(query)
+                cont.run(query)
             }
         }
     
@@ -1034,7 +1118,7 @@ final class HealthKitManager {
             options: []
         )
 
-        return try await withCheckedThrowingContinuation { cont in
+        return try await cancellableQuery(on: self.store) { cont in
             let query = HKStatisticsCollectionQuery(
                 quantityType: type,
                 quantitySamplePredicate: predicate,
@@ -1062,7 +1146,7 @@ final class HealthKitManager {
                 cont.resume(returning: out)
             }
 
-            self.store.execute(query)
+            cont.run(query)
         }
     }
 
@@ -1107,7 +1191,7 @@ final class HealthKitManager {
             ascending: true
         )
 
-        return try await withCheckedThrowingContinuation { cont in
+        return try await cancellableQuery(on: self.store) { cont in
             let query = HKSampleQuery(
                 sampleType: HKObjectType.workoutType(),
                 predicate: predicate,
@@ -1198,7 +1282,7 @@ final class HealthKitManager {
                 cont.resume(returning: out)
             }
 
-            self.store.execute(query)
+            cont.run(query)
         }
     }
     
@@ -1220,7 +1304,7 @@ final class HealthKitManager {
                 end: workout.endDate,
                 options: .strictStartDate
             )
-            return try await withCheckedThrowingContinuation { cont in
+            return try await cancellableQuery(on: self.store) { cont in
                 let query = HKSampleQuery(
                     sampleType: hrType,
                     predicate: predicate,
@@ -1236,7 +1320,7 @@ final class HealthKitManager {
                     let peak = vals.max() ?? avg
                     cont.resume(returning: WorkoutHRSummary(avgHR: avg, peakHR: peak))
                 }
-                self.store.execute(query)
+                cont.run(query)
             }
         }
 
@@ -1288,7 +1372,7 @@ final class HealthKitManager {
         let predicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
         let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
 
-        return try await withCheckedThrowingContinuation { cont in
+        return try await cancellableQuery(on: self.store) { cont in
             let query = HKSampleQuery(
                 sampleType: sleepType,
                 predicate: predicate,
@@ -1519,7 +1603,7 @@ final class HealthKitManager {
                 cont.resume(returning: out)
             }
 
-            self.store.execute(query)
+            cont.run(query)
         }
     }
 
@@ -1535,7 +1619,7 @@ final class HealthKitManager {
 // HKCategoryValueSleepAnalysis "asleep" intervals (asleepCore/Deep/REM/Unspecified
 // on iOS 16+, falling back to legacy .asleep pre-iOS 16) — explicitly excluding
 // .inBed and .awake.
-private func fetchSleepWindowRHR(start: Date, end: Date) async throws -> [String: Double] {
+private func fetchSleepWindowRHR(start: Date, end: Date, signalStart: Date? = nil) async throws -> [String: Double] {
     guard let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return [:] }
     guard let hrType = HKObjectType.quantityType(forIdentifier: .heartRate) else { return [:] }
 
@@ -1547,7 +1631,7 @@ private func fetchSleepWindowRHR(start: Date, end: Date) async throws -> [String
     let sleepPredicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
     let sleepSort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
 
-    let sleepSamples: [HKCategorySample] = try await withCheckedThrowingContinuation { cont in
+    let sleepSamples: [HKCategorySample] = try await cancellableQuery(on: self.store) { cont in
         let query = HKSampleQuery(
             sampleType: sleepType,
             predicate: sleepPredicate,
@@ -1557,7 +1641,7 @@ private func fetchSleepWindowRHR(start: Date, end: Date) async throws -> [String
             if let error { cont.resume(throwing: error); return }
             cont.resume(returning: (samples as? [HKCategorySample]) ?? [])
         }
-        self.store.execute(query)
+        cont.run(query)
     }
 
     // Apple-only sources, same filter used for sleep duration (excludes SleepWatch/AutoSleep etc).
@@ -1645,10 +1729,12 @@ private func fetchSleepWindowRHR(start: Date, end: Date) async throws -> [String
     // file's existing pattern of one bulk fetch + in-memory bucketing (see
     // fetchOvernightHRV, fetchSleepWindowDailyAverage) rather than issuing a separate
     // HealthKit query per asleep interval.
-    let hrPredicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
+    // A narrow background fetch starts the raw-sample query at `signalStart` (the sleep-stage query above
+    // stays full-window); nil is the full window.
+    let hrPredicate = HKQuery.predicateForSamples(withStart: signalStart ?? widenedStart, end: end, options: .strictStartDate)
     let hrSort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
 
-    let hrSamples: [HKQuantitySample] = try await withCheckedThrowingContinuation { cont in
+    let hrSamples: [HKQuantitySample] = try await cancellableQuery(on: self.store) { cont in
         let query = HKSampleQuery(
             sampleType: hrType,
             predicate: hrPredicate,
@@ -1658,31 +1744,17 @@ private func fetchSleepWindowRHR(start: Date, end: Date) async throws -> [String
             if let error { cont.resume(throwing: error); return }
             cont.resume(returning: (samples as? [HKQuantitySample]) ?? [])
         }
-        self.store.execute(query)
+        cont.run(query)
     }
 
     let bpmUnit = HKUnit.count().unitDivided(by: .minute())
-    var sumByDay: [String: Double] = [:]
-    var countByDay: [String: Int] = [:]
-
-    for s in hrSamples {
+    let signal: [(start: Date, value: Double)] = hrSamples.compactMap { s in
         // Apple Watch only — same source gate used for RHR (fetchDailyMostRecentApple).
-        guard s.sourceRevision.source.bundleIdentifier.lowercased().hasPrefix("com.apple.") else { continue }
-
-        let windowStart = sleepWindowStart(for: s.startDate)
-        let key = sleepLabelISO(for: windowStart)
-
-        guard let intervals = mergedAsleepByDay[key] else { continue }
-        guard intervals.contains(where: { s.startDate >= $0.0 && s.startDate < $0.1 }) else { continue }
-
-        sumByDay[key, default: 0] += s.quantity.doubleValue(for: bpmUnit)
-        countByDay[key, default: 0] += 1
+        guard s.sourceRevision.source.bundleIdentifier.lowercased().hasPrefix("com.apple.") else { return nil }
+        return (s.startDate, s.quantity.doubleValue(for: bpmUnit))
     }
-
-    var out: [String: Double] = [:]
-    for (day, count) in countByDay where count > 0 {
-        out[day] = (sumByDay[day] ?? 0) / Double(count)
-    }
+    let (out, countByDay) = SleepWindowAveraging.averageByNight(
+        samples: signal, mergedAsleepByDay: mergedAsleepByDay, calendar: cal)
 
     #if DEBUG
     for day in out.keys.sorted() {
@@ -1707,7 +1779,7 @@ private func fetchSleepWindowRHR(start: Date, end: Date) async throws -> [String
 // samples that occur strictly within verified HKCategoryValueSleepAnalysis "asleep"
 // intervals (asleepCore/Deep/REM/Unspecified on iOS 16+, falling back to legacy
 // .asleep pre-iOS 16) — explicitly excluding .inBed and .awake.
-private func fetchSleepWindowHRV(start: Date, end: Date) async throws -> [String: Double] {
+private func fetchSleepWindowHRV(start: Date, end: Date, signalStart: Date? = nil) async throws -> [String: Double] {
     guard let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return [:] }
     guard let hrvType = HKObjectType.quantityType(forIdentifier: .heartRateVariabilitySDNN) else { return [:] }
 
@@ -1719,7 +1791,7 @@ private func fetchSleepWindowHRV(start: Date, end: Date) async throws -> [String
     let sleepPredicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
     let sleepSort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
 
-    let sleepSamples: [HKCategorySample] = try await withCheckedThrowingContinuation { cont in
+    let sleepSamples: [HKCategorySample] = try await cancellableQuery(on: self.store) { cont in
         let query = HKSampleQuery(
             sampleType: sleepType,
             predicate: sleepPredicate,
@@ -1729,7 +1801,7 @@ private func fetchSleepWindowHRV(start: Date, end: Date) async throws -> [String
             if let error { cont.resume(throwing: error); return }
             cont.resume(returning: (samples as? [HKCategorySample]) ?? [])
         }
-        self.store.execute(query)
+        cont.run(query)
     }
 
     // Apple-only sources, same filter used for sleep duration (excludes SleepWatch/AutoSleep etc).
@@ -1816,10 +1888,11 @@ private func fetchSleepWindowHRV(start: Date, end: Date) async throws -> [String
     // whichever day's merged asleep interval (if any) contains it. Same pattern
     // as fetchSleepWindowRHR — one bulk fetch + in-memory bucketing rather than
     // issuing a separate HealthKit query per asleep interval.
-    let hrvPredicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
+    // Narrow background fetch: see fetchSleepWindowRHR.
+    let hrvPredicate = HKQuery.predicateForSamples(withStart: signalStart ?? widenedStart, end: end, options: .strictStartDate)
     let hrvSort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
 
-    let hrvSamples: [HKQuantitySample] = try await withCheckedThrowingContinuation { cont in
+    let hrvSamples: [HKQuantitySample] = try await cancellableQuery(on: self.store) { cont in
         let query = HKSampleQuery(
             sampleType: hrvType,
             predicate: hrvPredicate,
@@ -1829,31 +1902,17 @@ private func fetchSleepWindowHRV(start: Date, end: Date) async throws -> [String
             if let error { cont.resume(throwing: error); return }
             cont.resume(returning: (samples as? [HKQuantitySample]) ?? [])
         }
-        self.store.execute(query)
+        cont.run(query)
     }
 
     let msUnit = HKUnit.secondUnit(with: .milli)
-    var sumByDay: [String: Double] = [:]
-    var countByDay: [String: Int] = [:]
-
-    for s in hrvSamples {
+    let signal: [(start: Date, value: Double)] = hrvSamples.compactMap { s in
         // Apple Watch only — same source gate used for RHR (fetchDailyMostRecentApple / fetchSleepWindowRHR).
-        guard s.sourceRevision.source.bundleIdentifier.lowercased().hasPrefix("com.apple.") else { continue }
-
-        let windowStart = sleepWindowStart(for: s.startDate)
-        let key = sleepLabelISO(for: windowStart)
-
-        guard let intervals = mergedAsleepByDay[key] else { continue }
-        guard intervals.contains(where: { s.startDate >= $0.0 && s.startDate < $0.1 }) else { continue }
-
-        sumByDay[key, default: 0] += s.quantity.doubleValue(for: msUnit)
-        countByDay[key, default: 0] += 1
+        guard s.sourceRevision.source.bundleIdentifier.lowercased().hasPrefix("com.apple.") else { return nil }
+        return (s.startDate, s.quantity.doubleValue(for: msUnit))
     }
-
-    var out: [String: Double] = [:]
-    for (day, count) in countByDay where count > 0 {
-        out[day] = (sumByDay[day] ?? 0) / Double(count)
-    }
+    let (out, countByDay) = SleepWindowAveraging.averageByNight(
+        samples: signal, mergedAsleepByDay: mergedAsleepByDay, calendar: cal)
 
     #if DEBUG
     for day in out.keys.sorted() {
@@ -1942,7 +2001,7 @@ func debugDumpSleepSamplesForDay(_ dayISO: String) async throws {
         return f.string(from: date)
     }
 
-    let samples: [HKCategorySample] = try await withCheckedThrowingContinuation { cont in
+    let samples: [HKCategorySample] = try await cancellableQuery(on: self.store) { cont in
         let query = HKSampleQuery(
             sampleType: sleepType,
             predicate: predicate,
@@ -1957,7 +2016,7 @@ func debugDumpSleepSamplesForDay(_ dayISO: String) async throws {
             cont.resume(returning: (samples as? [HKCategorySample]) ?? [])
         }
 
-        self.store.execute(query)
+        cont.run(query)
     }
 
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")

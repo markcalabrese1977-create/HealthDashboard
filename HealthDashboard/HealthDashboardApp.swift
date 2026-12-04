@@ -92,13 +92,16 @@ struct HealthDashboardApp: App {
                     // Preflight: locked device, or a permission prompt that the background cannot show.
                     // The observer never calls requestAuthorization(); it only reads the request status.
                     let startState = await AppStateSnapshot.current()
+                    // Marker first (before any HealthKit work): a run killed before it logs shows up in the dump.
+                    let markerID = RunMarkers.begin(source: RefreshSource.observer.rawValue, state: startState)
+                    defer { RunMarkers.finish(markerID) }
                     let requestStatus = try? await HealthKitManager.shared.authorizationRequestStatus()
                     #if DEBUG
                     // Duration of the observer-path fetch, logged like the UI path (no timeout here).
                     let clock = ContinuousClock()
                     let started = clock.now
                     var joined = false
-                    func logDuration(_ outcome: String, error: Error? = nil) async {
+                    func logDuration(_ outcome: String, scope: String? = nil, error: Error? = nil) async {
                         let endState = await AppStateSnapshot.current()
                         await RefreshDurationLog.record(RefreshDurationEntry(
                             date: Date(),
@@ -109,7 +112,8 @@ struct HealthDashboardApp: App {
                             protectedDataAtEnd: endState.protectedDataAvailable,
                             // nil = nobody has called the handler yet, so the work is the one finishing it.
                             completedBy: (gate.completedBy ?? .work).rawValue,
-                            errorDescription: error.map(RefreshDurationLog.describe)))
+                            errorDescription: error.map(RefreshDurationLog.describe),
+                            scope: scope))
                     }
                     #endif
                     switch ObserverPreflight.decide(protectedDataAvailable: startState.protectedDataAvailable,
@@ -133,16 +137,19 @@ struct HealthDashboardApp: App {
                         return
                     }
 
+                    // Background only: a delivery while the app is on screen takes the full fetch.
+                    let background = startState.appState == "background"
+
                     // Hold a background task assertion around the fetch and the saves.
                     let backgroundID = await BackgroundWork.shared.begin(name: "observer-fetch") {
                         HealthKitManager.shared.abandonInFlightLast28DaysFetch()
                     }
                     do {
                         #if DEBUG
-                        let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration(didJoinExisting: { joined = $0 })
-                        await logDuration("success")
+                        let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration(didJoinExisting: { joined = $0 }, background: background)
+                        await logDuration("success", scope: HealthKitManager.shared.lastStartedScope?.label)
                         #else
-                        let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration()
+                        let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration(background: background)
                         #endif
                         // Headless (no ContentView on screen): the shared pipeline saves, evaluates and
                         // refreshes the widget. A joiner of a fetch another caller already ingested
@@ -151,7 +158,11 @@ struct HealthDashboardApp: App {
                                                             generation: fetched.generation, source: .observer)
                     } catch {
                         #if DEBUG
-                        await logDuration("error", error: error)
+                        // Expiry drops the fetch (its queries are stopped), so it surfaces here as a cancellation.
+                        let expired = error is CancellationError || (error as? HealthKitManager.FetchError) == .abandoned
+                        let discarded = (error as? HealthKitManager.FetchError) == .supersededByFullFetch
+                        await logDuration(discarded ? "discarded" : (expired ? "expired" : "error"),
+                                          scope: HealthKitManager.shared.lastStartedScope?.label, error: error)
                         #endif
                         print("⚠️ Background HealthKit fetch failed: \(error)")
                     }
