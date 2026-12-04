@@ -28,6 +28,8 @@ struct RefreshDurationEntry: Codable, Equatable {
     var appStateEnd: String? = nil
     var protectedDataAtStart: Bool? = nil
     var protectedDataAtEnd: Bool? = nil
+    /// "full" or "narrow3": which HealthKit fetch the run used (observer runs only).
+    var scope: String? = nil
 }
 
 struct RefreshDurationSummary: Equatable {
@@ -88,6 +90,7 @@ enum RefreshDurationLog {
         return "  ⏱ long: \(e.ms) ms outcome=\(e.outcome) source=\(e.source)"
             + " appState=\(tri(e.appStateStart, e.appStateEnd))"
             + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
+            + (e.scope.map { " scope=\($0)" } ?? "")
     }
 
     /// One line per run that started or ended in the background (or with protected data unavailable):
@@ -97,6 +100,7 @@ enum RefreshDurationLog {
         return "  ⏱ background: \(e.ms) ms outcome=\(e.outcome) source=\(e.source) joined=\(e.joined)"
             + " appState=\(tri(e.appStateStart, e.appStateEnd))"
             + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
+            + (e.scope.map { " scope=\($0)" } ?? "")
     }
 
     /// Nearest-rank percentiles over the stored entries.

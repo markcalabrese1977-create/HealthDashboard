@@ -86,7 +86,7 @@ struct HealthDashboardApp: App {
                     let clock = ContinuousClock()
                     let started = clock.now
                     var joined = false
-                    func logDuration(_ outcome: String) async {
+                    func logDuration(_ outcome: String, scope: String? = nil) async {
                         let endState = await AppStateSnapshot.current()
                         await RefreshDurationLog.record(RefreshDurationEntry(
                             date: Date(),
@@ -94,7 +94,8 @@ struct HealthDashboardApp: App {
                             outcome: outcome, source: RefreshSource.observer.rawValue, joined: joined,
                             appStateStart: startState.appState, appStateEnd: endState.appState,
                             protectedDataAtStart: startState.protectedDataAvailable,
-                            protectedDataAtEnd: endState.protectedDataAvailable))
+                            protectedDataAtEnd: endState.protectedDataAvailable,
+                            scope: scope))
                     }
                     #endif
                     switch ObserverPreflight.decide(protectedDataAvailable: startState.protectedDataAvailable,
@@ -116,16 +117,19 @@ struct HealthDashboardApp: App {
                         return
                     }
 
+                    // Background only: a delivery while the app is on screen takes the full fetch.
+                    let background = startState.appState == "background"
+
                     // Hold a background task assertion around the fetch and the saves.
                     let backgroundID = await BackgroundWork.shared.begin(name: "observer-fetch") {
                         HealthKitManager.shared.abandonInFlightLast28DaysFetch()
                     }
                     do {
                         #if DEBUG
-                        let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration(didJoinExisting: { joined = $0 })
-                        await logDuration("success")
+                        let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration(didJoinExisting: { joined = $0 }, background: background)
+                        await logDuration("success", scope: HealthKitManager.shared.lastStartedScope?.label)
                         #else
-                        let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration()
+                        let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration(background: background)
                         #endif
                         // Headless (no ContentView on screen): the shared pipeline saves, evaluates and
                         // refreshes the widget. A joiner of a fetch another caller already ingested
@@ -136,7 +140,7 @@ struct HealthDashboardApp: App {
                         #if DEBUG
                         // Expiry drops the fetch (its queries are stopped), so it surfaces here as a cancellation.
                         let expired = error is CancellationError || (error as? HealthKitManager.FetchError) == .abandoned
-                        await logDuration(expired ? "expired" : "error")
+                        await logDuration(expired ? "expired" : "error", scope: HealthKitManager.shared.lastStartedScope?.label)
                         #endif
                         print("⚠️ Background HealthKit fetch failed: \(error)")
                     }
