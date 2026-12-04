@@ -33,6 +33,8 @@ struct RefreshDurationEntry: Codable, Equatable {
     var completedBy: String? = nil
     /// Entries with outcome=error: the error that ended the run.
     var errorDescription: String? = nil
+    /// "full" or "narrow3": which HealthKit fetch the run used (observer runs only).
+    var scope: String? = nil
 }
 
 struct RefreshDurationSummary: Equatable {
@@ -121,7 +123,7 @@ enum RefreshDurationLog {
         return "  ⏱ long: \(e.ms) ms outcome=\(e.outcome) source=\(e.source)"
             + " appState=\(tri(e.appStateStart, e.appStateEnd))"
             + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
-            + extras(e) + " at=\(timestamp(e.date))"
+            + extras(e) + (e.scope.map { " scope=\($0)" } ?? "") + " at=\(timestamp(e.date))"
     }
 
     /// One line per run that started or ended in the background (or with protected data unavailable):
@@ -131,7 +133,7 @@ enum RefreshDurationLog {
         return "  ⏱ background: \(e.ms) ms outcome=\(e.outcome) source=\(e.source) joined=\(e.joined)"
             + " appState=\(tri(e.appStateStart, e.appStateEnd))"
             + " protectedData=\(tri(e.protectedDataAtStart, e.protectedDataAtEnd))"
-            + extras(e) + " at=\(timestamp(e.date))"
+            + extras(e) + (e.scope.map { " scope=\($0)" } ?? "") + " at=\(timestamp(e.date))"
     }
 
     /// Nearest-rank percentiles over the stored entries.
@@ -169,6 +171,8 @@ enum RefreshDurationLog {
         for e in entries where e.ms > longRunThresholdMs { line += "\n" + longRunLine(e) }
         // Every run that touched the background or a locked device, same set as backgroundOrLocked.
         for e in entries where isBackgroundOrLocked(e) { line += "\n" + backgroundLine(e) }
+        // Runs that started and never finished (killed, or frozen with no later finish).
+        for m in RunMarkers.unfinished() { line += "\n" + RunMarkers.line(m) }
         print(line)
         return line
     }
