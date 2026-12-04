@@ -44,6 +44,8 @@ final class HealthKitManager {
         let generation: Int
         let startedAt: Date
         let scope: FetchScope
+        /// `fullCompletions` when this fetch started (see the narrow-result discard rule).
+        let fullSeqAtStart: Int
         let task: Task<[DailyHealthPoint], Error>
     }
     private var inFlightLast28DaysFetch: InFlightFetch?
@@ -78,8 +80,19 @@ final class HealthKitManager {
 
     enum FetchError: LocalizedError {
         case abandoned
-        var errorDescription: String? { "The HealthKit fetch was abandoned after a timeout." }
+        /// A full fetch completed after this narrow one started: its older nights are from before that
+        /// full fetch, so ingesting it could undo the full fetch's corrections.
+        case supersededByFullFetch
+        var errorDescription: String? {
+            switch self {
+            case .abandoned: return "The HealthKit fetch was abandoned after a timeout."
+            case .supersededByFullFetch: return "A narrow fetch was discarded: a full fetch completed after it started."
+            }
+        }
     }
+
+    /// Full fetches completed so far (successfully, and not abandoned).
+    private var fullCompletions = 0
 
     func abandonInFlightLast28DaysFetch() {
         inFlightLast28DaysFetch?.task.cancel()
@@ -673,6 +686,7 @@ final class HealthKitManager {
             #endif
             let value = try await existing.task.value
             guard existing.generation >= minValidFetchGeneration else { throw FetchError.abandoned }
+            try checkNotSuperseded(existing)
             return (value, existing.generation)
         }
 
@@ -688,7 +702,9 @@ final class HealthKitManager {
             if plan.scope == .full { FullFetchClock.mark(Date()) }
             return points
         }
-        inFlightLast28DaysFetch = InFlightFetch(generation: generation, startedAt: fetchClock(), scope: plan.scope, task: task)
+        let entry = InFlightFetch(generation: generation, startedAt: fetchClock(), scope: plan.scope,
+                                  fullSeqAtStart: fullCompletions, task: task)
+        inFlightLast28DaysFetch = entry
 
         // Only the creator clears the entry, and only its own: after an abandon a newer fetch may
         // already occupy the slot.
@@ -698,7 +714,14 @@ final class HealthKitManager {
 
         let value = try await task.value
         guard generation >= minValidFetchGeneration else { throw FetchError.abandoned }
+        if plan.scope == .full { fullCompletions += 1 }     // after the check: an abandoned fetch does not count
+        try checkNotSuperseded(entry)
         return (value, generation)
+    }
+
+    /// A narrow result is discarded if a full fetch completed after it started.
+    private func checkNotSuperseded(_ fetch: InFlightFetch) throws {
+        if fetch.scope != .full, fullCompletions > fetch.fullSeqAtStart { throw FetchError.supersededByFullFetch }
     }
 
     // MARK: - Daily Average (quantity, calendar-day)

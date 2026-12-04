@@ -358,17 +358,78 @@ final class NarrowFetchWiringTests: XCTestCase {
         let narrowJoiner = Task { @MainActor in
             try await m.fetchLast28DaysWithGeneration(didJoinExisting: { narrowJoined = $0 }, background: true)
         }
-        var fullJoined: Bool?
-        let fullCaller = Task { @MainActor in
-            try await m.fetchLast28DaysWithGeneration(didJoinExisting: { fullJoined = $0 }, background: false)
-        }
-        while await started.n < 2 { try await Task.sleep(nanoseconds: 5_000_000) }
+        try await Task.sleep(nanoseconds: 30_000_000)
         XCTAssertEqual(narrowJoined, true, "a narrow caller takes the narrow fetch in flight")
-        XCTAssertEqual(fullJoined, false, "a full caller starts its own fetch")
+
+        // The full caller starts its own fetch (an immediate one) instead of joining the parked narrow one.
+        m.last28DaysFetchOperation = { [ReadinessParityTests.point(day: 28, steps: 9)] }
+        var fullJoined: Bool?
+        let full = try await m.fetchLast28DaysWithGeneration(didJoinExisting: { fullJoined = $0 }, background: false)
+        XCTAssertEqual(fullJoined, false, "a full caller does not join a narrow fetch")
+        XCTAssertEqual(full.points.last?.steps, 9)
 
         gate.releaseAll(pts(1))
-        _ = try await narrowCreator.value
-        _ = try await narrowJoiner.value
-        _ = try await fullCaller.value
+        // The full fetch completed after the narrow one started, so the narrow result is discarded.
+        for t in [narrowCreator, narrowJoiner] {
+            guard case .failure(let e) = await t.result else { return XCTFail("narrow result must be discarded") }
+            XCTAssertEqual(e as? HealthKitManager.FetchError, .supersededByFullFetch)
+        }
+    }
+
+    // A narrow result is discarded (not ingested) if a full fetch completed after the narrow one started.
+    func testNarrowResultIsDiscardedWhenAFullFetchCompletesAfterItStarted() async throws {
+        let m = HealthKitManager.shared
+        let started = Counter()
+        let narrowGate = Gate()
+        m.fetchPlanProvider = { bg in bg ? FetchPlan(scope: .narrow(nights: 3), stored: []) : .full }
+        m.last28DaysFetchOperation = { await started.bump(); return try await narrowGate.park() }
+
+        let narrow = Task { @MainActor in try await m.fetchLast28DaysWithGeneration(background: true) }
+        while await started.n == 0 { try await Task.sleep(nanoseconds: 5_000_000) }
+
+        // A full fetch starts (it does not join the narrow one) and completes first.
+        m.last28DaysFetchOperation = { [ReadinessParityTests.point(day: 28, steps: 9)] }
+        let full = try await m.fetchLast28DaysWithGeneration(background: false)
+        XCTAssertEqual(full.points.last?.steps, 9)
+
+        narrowGate.releaseAll([ReadinessParityTests.point(day: 28, steps: 1)])
+        let result = await narrow.result
+        guard case .failure(let error) = result else { return XCTFail("the narrow result must not be returned for ingest") }
+        XCTAssertEqual(error as? HealthKitManager.FetchError, .supersededByFullFetch)
+    }
+
+    func testANarrowResultIsKeptWhenNoFullFetchCompletedAfterItStarted() async throws {
+        let m = HealthKitManager.shared
+        m.fetchPlanProvider = { bg in bg ? FetchPlan(scope: .narrow(nights: 3), stored: []) : .full }
+
+        // A full fetch that finished BEFORE the narrow one started does not discard it.
+        m.last28DaysFetchOperation = { [ReadinessParityTests.point(day: 28, steps: 9)] }
+        _ = try await m.fetchLast28DaysWithGeneration(background: false)
+
+        m.last28DaysFetchOperation = { [ReadinessParityTests.point(day: 28, steps: 1)] }
+        let narrow = try await m.fetchLast28DaysWithGeneration(background: true)
+        XCTAssertEqual(narrow.points.last?.steps, 1)
+        XCTAssertEqual(m.lastStartedScope, .narrow(nights: 3))
+    }
+
+    func testAJoinerOfADiscardedNarrowFetchIsDiscardedToo() async throws {
+        let m = HealthKitManager.shared
+        let started = Counter()
+        let narrowGate = Gate()
+        m.fetchPlanProvider = { bg in bg ? FetchPlan(scope: .narrow(nights: 3), stored: []) : .full }
+        m.last28DaysFetchOperation = { await started.bump(); return try await narrowGate.park() }
+        let creator = Task { @MainActor in try await m.fetchLast28DaysWithGeneration(background: true) }
+        while await started.n == 0 { try await Task.sleep(nanoseconds: 5_000_000) }
+        let joiner = Task { @MainActor in try await m.fetchLast28DaysWithGeneration(background: true) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+
+        m.last28DaysFetchOperation = { [ReadinessParityTests.point(day: 28, steps: 9)] }
+        _ = try await m.fetchLast28DaysWithGeneration(background: false)
+        narrowGate.releaseAll([ReadinessParityTests.point(day: 28, steps: 1)])
+
+        for t in [creator, joiner] {
+            guard case .failure(let e) = await t.result else { return XCTFail("must be discarded") }
+            XCTAssertEqual(e as? HealthKitManager.FetchError, .supersededByFullFetch)
+        }
     }
 }
