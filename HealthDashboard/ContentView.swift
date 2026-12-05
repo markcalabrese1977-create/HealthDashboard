@@ -1007,6 +1007,7 @@ struct ContentView: View {
         #if DEBUG
         SharedStore.dumpShadowVerdictLog()
         SharedStore.dumpVerdictWriteHistory()
+        QueryTiming.dump()
         RefreshDurationLog.dumpRefreshDurations()
         SharedStore.dumpSubThresholdYellows()
         #endif

@@ -97,17 +97,32 @@ nonisolated final class QueryContinuation<T: Sendable>: @unchecked Sendable {
 
 /// Runs one HealthKit query to completion, or stops it if the calling task is cancelled.
 /// `start` builds the query and calls `cont.run(query)`; its callbacks call `cont.resume(...)`.
+/// `label` names the query for the DEBUG per-query timing of background fetches (see QueryTiming.swift).
 nonisolated func cancellableQuery<T: Sendable>(
     on host: HealthQueryHost,
+    label: String? = nil,
     _ start: (QueryContinuation<T>) -> Void
 ) async throws -> T {
     let box = QueryContinuation<T>(host: host)
-    return try await withTaskCancellationHandler {
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
-            box.begin(c)
-            start(box)
+    #if DEBUG
+    let timing = QueryTiming.current
+    let began = ContinuousClock.now
+    var status = "ok"
+    defer { timing?.record(label: label ?? "unlabelled", start: began, end: ContinuousClock.now, status: status) }
+    #endif
+    do {
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
+                box.begin(c)
+                start(box)
+            }
+        } onCancel: {
+            box.cancel()
         }
-    } onCancel: {
-        box.cancel()
+    } catch {
+        #if DEBUG
+        status = error is CancellationError ? "cancelled" : "error"
+        #endif
+        throw error
     }
 }

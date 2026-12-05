@@ -697,10 +697,13 @@ final class HealthKitManager {
         let plan = fetchPlan(background: background)
         lastStartedScope = plan.scope
         let task = Task { () throws -> [DailyHealthPoint] in
-            if let operation { return try await operation() }
-            let points = try await self.fetchLastNDays(28, plan: plan)
-            if plan.scope == .full { FullFetchClock.mark(Date()) }
-            return points
+            // Background callers only: every query under this fetch reports its timing (DEBUG; a no-op otherwise).
+            try await QueryTiming.measured(background: background, scope: plan.scope.label) {
+                if let operation { return try await operation() }
+                let points = try await self.fetchLastNDays(28, plan: plan)
+                if plan.scope == .full { FullFetchClock.mark(Date()) }
+                return points
+            }
         }
         let entry = InFlightFetch(generation: generation, startedAt: fetchClock(), scope: plan.scope,
                                   fullSeqAtStart: fullCompletions, task: task)
@@ -741,7 +744,7 @@ final class HealthKitManager {
 
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
 
-        return try await cancellableQuery(on: self.store) { cont in
+        return try await cancellableQuery(on: self.store, label: "dailyAverage:\(QueryTiming.short(identifier))") { cont in
             let query = HKStatisticsCollectionQuery(
                 quantityType: type,
                 quantitySamplePredicate: predicate,
@@ -786,7 +789,7 @@ final class HealthKitManager {
             let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
 
             do {
-                let samples: [HKQuantitySample] = try await cancellableQuery(on: self.store) { cont in
+                let samples: [HKQuantitySample] = try await cancellableQuery(on: self.store, label: "debugRestingHRSamples") { cont in
                     let q = HKSampleQuery(
                         sampleType: type,
                         predicate: predicate,
@@ -828,7 +831,7 @@ final class HealthKitManager {
         let predicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
         let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
 
-        return try await cancellableQuery(on: self.store) { cont in
+        return try await cancellableQuery(on: self.store, label: "sleepWindowDailyAverage:\(QueryTiming.short(identifier))") { cont in
             let query = HKSampleQuery(
                 sampleType: type,
                 predicate: predicate,
@@ -910,7 +913,7 @@ final class HealthKitManager {
         let predicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
         let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
 
-        return try await cancellableQuery(on: self.store) { cont in
+        return try await cancellableQuery(on: self.store, label: "overnightHRV") { cont in
             let query = HKSampleQuery(
                 sampleType: type,
                 predicate: predicate,
@@ -969,7 +972,7 @@ final class HealthKitManager {
             let predicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
             let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
 
-            return try await cancellableQuery(on: self.store) { cont in
+            return try await cancellableQuery(on: self.store, label: "overnightPointInTime:\(QueryTiming.short(identifier))") { cont in
                 let query = HKSampleQuery(
                     sampleType: type,
                     predicate: predicate,
@@ -1021,7 +1024,7 @@ final class HealthKitManager {
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
         let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)] // newest first
 
-        return try await cancellableQuery(on: self.store) { cont in
+        return try await cancellableQuery(on: self.store, label: "dailyMostRecent:\(QueryTiming.short(identifier))") { cont in
             let query = HKSampleQuery(
                 sampleType: type,
                 predicate: predicate,
@@ -1065,7 +1068,7 @@ final class HealthKitManager {
             let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
             let sort = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)] // newest first
 
-            return try await cancellableQuery(on: self.store) { cont in
+            return try await cancellableQuery(on: self.store, label: "dailyMostRecentApple:\(QueryTiming.short(identifier))") { cont in
                 let query = HKSampleQuery(
                     sampleType: type,
                     predicate: predicate,
@@ -1118,7 +1121,7 @@ final class HealthKitManager {
             options: []
         )
 
-        return try await cancellableQuery(on: self.store) { cont in
+        return try await cancellableQuery(on: self.store, label: "dailySum:\(QueryTiming.short(identifier))") { cont in
             let query = HKStatisticsCollectionQuery(
                 quantityType: type,
                 quantitySamplePredicate: predicate,
@@ -1191,7 +1194,7 @@ final class HealthKitManager {
             ascending: true
         )
 
-        return try await cancellableQuery(on: self.store) { cont in
+        return try await cancellableQuery(on: self.store, label: "dailyWorkouts") { cont in
             let query = HKSampleQuery(
                 sampleType: HKObjectType.workoutType(),
                 predicate: predicate,
@@ -1304,7 +1307,7 @@ final class HealthKitManager {
                 end: workout.endDate,
                 options: .strictStartDate
             )
-            return try await cancellableQuery(on: self.store) { cont in
+            return try await cancellableQuery(on: self.store, label: "workoutHR") { cont in
                 let query = HKSampleQuery(
                     sampleType: hrType,
                     predicate: predicate,
@@ -1372,7 +1375,7 @@ final class HealthKitManager {
         let predicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
         let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
 
-        return try await cancellableQuery(on: self.store) { cont in
+        return try await cancellableQuery(on: self.store, label: "dailySleepBreakdownApple") { cont in
             let query = HKSampleQuery(
                 sampleType: sleepType,
                 predicate: predicate,
@@ -1631,7 +1634,7 @@ private func fetchSleepWindowRHR(start: Date, end: Date, signalStart: Date? = ni
     let sleepPredicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
     let sleepSort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
 
-    let sleepSamples: [HKCategorySample] = try await cancellableQuery(on: self.store) { cont in
+    let sleepSamples: [HKCategorySample] = try await cancellableQuery(on: self.store, label: "sleepWindowRHR.sleep") { cont in
         let query = HKSampleQuery(
             sampleType: sleepType,
             predicate: sleepPredicate,
@@ -1734,7 +1737,7 @@ private func fetchSleepWindowRHR(start: Date, end: Date, signalStart: Date? = ni
     let hrPredicate = HKQuery.predicateForSamples(withStart: signalStart ?? widenedStart, end: end, options: .strictStartDate)
     let hrSort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
 
-    let hrSamples: [HKQuantitySample] = try await cancellableQuery(on: self.store) { cont in
+    let hrSamples: [HKQuantitySample] = try await cancellableQuery(on: self.store, label: "sleepWindowRHR.hr") { cont in
         let query = HKSampleQuery(
             sampleType: hrType,
             predicate: hrPredicate,
@@ -1791,7 +1794,7 @@ private func fetchSleepWindowHRV(start: Date, end: Date, signalStart: Date? = ni
     let sleepPredicate = HKQuery.predicateForSamples(withStart: widenedStart, end: end, options: .strictStartDate)
     let sleepSort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
 
-    let sleepSamples: [HKCategorySample] = try await cancellableQuery(on: self.store) { cont in
+    let sleepSamples: [HKCategorySample] = try await cancellableQuery(on: self.store, label: "sleepWindowHRV.sleep") { cont in
         let query = HKSampleQuery(
             sampleType: sleepType,
             predicate: sleepPredicate,
@@ -1892,7 +1895,7 @@ private func fetchSleepWindowHRV(start: Date, end: Date, signalStart: Date? = ni
     let hrvPredicate = HKQuery.predicateForSamples(withStart: signalStart ?? widenedStart, end: end, options: .strictStartDate)
     let hrvSort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
 
-    let hrvSamples: [HKQuantitySample] = try await cancellableQuery(on: self.store) { cont in
+    let hrvSamples: [HKQuantitySample] = try await cancellableQuery(on: self.store, label: "sleepWindowHRV.hrv") { cont in
         let query = HKSampleQuery(
             sampleType: hrvType,
             predicate: hrvPredicate,
@@ -2001,7 +2004,7 @@ func debugDumpSleepSamplesForDay(_ dayISO: String) async throws {
         return f.string(from: date)
     }
 
-    let samples: [HKCategorySample] = try await cancellableQuery(on: self.store) { cont in
+    let samples: [HKCategorySample] = try await cancellableQuery(on: self.store, label: "debugSleepSamplesForDay") { cont in
         let query = HKSampleQuery(
             sampleType: sleepType,
             predicate: predicate,
