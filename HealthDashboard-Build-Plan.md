@@ -205,6 +205,7 @@ Display it as Apple's number **if** HealthKit exposes it. **Status: not verified
   - **Waist "4w Δ"** (`waistNavelDelta4w`): the baseline is the latest measurement dated ≤ (latest − 28 days) with no upper bound on its age, so "4w" can span months (3 measurements on device: 2026-02-14 … 2026-08-09).
   - **Weight polarity:** Trends hard-codes weight "lower is better"; pending the owner's answer on the intended direction.
   - **Efficiency 0.08 h gap guard (Phase 8 engine note):** `ReadinessEngine.efficiency()` returns nil when in-bed − asleep < 0.08 h. Clean Apple Watch nights (12-03: 7.71/7.78, 12-04: 8.24/8.31) hit it and are rejected. Question for Phase 8: should the guard be source-gated (apply only to sources that report implausible 98%-type efficiency) rather than universal? Engine change; not touched on `ui-consistency`.
+  - **Phase 8, expose baselines:** expose `rhrBase`/`hrvBase`/`sleepTarget`/`tempBase`/`rrBase`/`trimpBase` (and `spo2Base`) on `ReadinessResult` (additive, optional); then delete the `baseline = cur − delta` derivation in `MetricPresentation` (`BaselineIdentityTests` pins it until then) and give Training Load its engine baseline (it is "not scored" in the detail stat cells and shows no delta until then).
 
 ### Decisions
 

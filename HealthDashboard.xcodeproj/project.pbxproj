@@ -142,6 +142,8 @@
 				Shared/DXAUI.swift,
 				Shared/EfficiencySeries.swift,
 				Shared/ReadinessPresentation.swift,
+				Shared/MetricBands.swift,
+				Shared/MetricPresentation.swift,
 				Shared/SharedHealthSnapshot.swift,
 				Shared/SignedFormat.swift,
 				Shared/SleepQualityTileModel.swift,
