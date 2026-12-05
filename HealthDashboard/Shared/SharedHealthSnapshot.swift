@@ -670,9 +670,10 @@ extension ReadinessResult {
 struct WidgetProjection: Codable, Equatable {
     let truth: ReadinessStatus
     let flagCount: Int
-    let rhr: Int
-    let hrv: Int
-    let sleepHours: Double
+    // From the same history.last point the engine evaluated (not the stored snapshot); nil = no reading.
+    let rhr: Int?
+    let hrv: Int?
+    let sleepHours: Double?
     let rhrSeries: [Double?]
     let hrvSeries: [Double?]
     let sleepSeries: [Double?]
@@ -819,7 +820,7 @@ enum SharedStore {
             return nil
         }
 
-        log("📥 load(widgetProjection) -> truth=\(decoded.truth.rawValue) flags=\(decoded.flagCount) RHR=\(decoded.rhr) HRV=\(decoded.hrv) Sleep=\(String(format: "%.1f", decoded.sleepHours)) updatedAt=\(decoded.updatedAt)")
+        log("📥 load(widgetProjection) -> truth=\(decoded.truth.rawValue) flags=\(decoded.flagCount) RHR=\(decoded.rhr.map(String.init) ?? "nil") HRV=\(decoded.hrv.map(String.init) ?? "nil") Sleep=\(decoded.sleepHours.map { String(format: "%.1f", $0) } ?? "nil") updatedAt=\(decoded.updatedAt)")
         return decoded
     }
 
@@ -850,7 +851,7 @@ enum SharedStore {
 
         if let data = try? JSONEncoder().encode(projection) {
             d.set(data, forKey: widgetProjectionKey)
-            log("📤 save(widgetProjection) -> truth=\(projection.truth.rawValue) flags=\(projection.flagCount) RHR=\(projection.rhr) HRV=\(projection.hrv) Sleep=\(String(format: "%.1f", projection.sleepHours)) updatedAt=\(projection.updatedAt)")
+            log("📤 save(widgetProjection) -> truth=\(projection.truth.rawValue) flags=\(projection.flagCount) RHR=\(projection.rhr.map(String.init) ?? "nil") HRV=\(projection.hrv.map(String.init) ?? "nil") Sleep=\(projection.sleepHours.map { String(format: "%.1f", $0) } ?? "nil") updatedAt=\(projection.updatedAt)")
         } else {
             log("❌ save(widgetProjection) encode failed")
         }

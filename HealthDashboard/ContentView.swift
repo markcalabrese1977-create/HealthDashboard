@@ -489,19 +489,29 @@ struct ContentView: View {
                                         ) {
                         let cols = [GridItem(.flexible()), GridItem(.flexible())]
 
+                                            // Every engine-scored tile reads one MetricDisplay from history.last (the day the
+                                            // engine evaluated), so value, delta, baseline label and colour cannot disagree.
+                                            let todayPoint = history.last
+                                            let rhrD = MetricPresentation.rhr(result: readiness, today: todayPoint)
+                                            let hrvD = MetricPresentation.hrv(result: readiness, today: todayPoint)
+                                            let sleepD = MetricPresentation.sleep(result: readiness, today: todayPoint)
+                                            let tempD = MetricPresentation.wristTemp(result: readiness, today: todayPoint)
+                                            let rrD = MetricPresentation.respRate(result: readiness, today: todayPoint)
+                                            let effD = MetricPresentation.sleepEfficiency(result: readiness)
+
                                             LazyVGrid(columns: cols, spacing: 10) {
                                                                         MetricTile(
                                                                             title: "Resting HR",
                                                             subtitle: "Latest",
-                                                            value: "\(snapshot.restingHR)",
-                                                            unit: "bpm",
+                                                            value: rhrD.valueText,
+                                                            unit: rhrD.tileUnit,
                                                             systemImage: "heart.fill",
                                                             sparkValues: recoverySparklines.rhr,
                                 sparkSpan: sparkSpan(.rhr, recoverySparklines.rhr),
                                 sparkLabel: sparkLabel("Resting HR", recoverySparklines.rhr),
-                                                            delta: readiness.rhrDelta,
-                                                            deltaUnit: "bpm",
-                                                            higherIsBetter: false,
+                                                            deltaText: rhrD.deltaWithUnit,
+                                                            deltaSuffix: rhrD.baselineName?.suffix ?? "",
+                                                            tone: rhrD.tone,
                                                             metric: .rhr,
                                                             history: history,
                                                             readiness: readiness,
@@ -524,15 +534,15 @@ struct ContentView: View {
                             MetricTile(
                                                             title: "HRV",
                                                             subtitle: "Overnight",
-                                                            value: "\(snapshot.hrv)",
-                                                            unit: "ms",
+                                                            value: hrvD.valueText,
+                                                            unit: hrvD.tileUnit,
                                                             systemImage: "waveform.path.ecg",
                                                             sparkValues: recoverySparklines.hrv,
                                 sparkSpan: sparkSpan(.hrv, recoverySparklines.hrv, reference: MetricPresentation.hrv(result: readiness, today: history.last).baselineValue),
                                 sparkLabel: sparkLabel("HRV", recoverySparklines.hrv),
-                                                            delta: readiness.hrvDelta,
-                                                            deltaUnit: "ms",
-                                                            higherIsBetter: true,
+                                                            deltaText: hrvD.deltaWithUnit,
+                                                            deltaSuffix: hrvD.baselineName?.suffix ?? "",
+                                                            tone: hrvD.tone,
                                                             metric: .hrv,
                                                             history: history,
                                                             readiness: readiness,
@@ -555,16 +565,15 @@ struct ContentView: View {
                             MetricTile(
                                                             title: "Sleep",
                                                             subtitle: "Asleep",
-                                                            value: fmtSleepHM(snapshot.sleepHours),
+                                                            value: sleepD.valueText,
                                                             unit: "",
                                                             systemImage: "bed.double.fill",
                                                             sparkValues: recoverySparklines.sleep,
                                 sparkSpan: sparkSpan(.sleep, recoverySparklines.sleep),
                                 sparkLabel: sparkLabel("Sleep", recoverySparklines.sleep),
-                                                            delta: readiness.sleepDelta,
-                                                            deltaUnit: "h",
-                                                            deltaSuffix: "vs target",
-                                                            higherIsBetter: true,
+                                                            deltaText: sleepD.deltaWithUnit,
+                                                            deltaSuffix: sleepD.baselineName?.suffix ?? "",
+                                                            tone: sleepD.tone,
                                                             metric: .sleep,
                                                             history: history,
                                                             readiness: readiness,
@@ -574,16 +583,16 @@ struct ContentView: View {
                             if wristTempDisplayDelta != nil {
                                 MetricTile(
                                                                     title: "Wrist Temp",
-                                                                    subtitle: "Δ vs baseline",
-                                                                    value: fmtSigned1(wristTempDisplayDelta),
-                                                                    unit: "°C",
+                                                                    subtitle: "Overnight",
+                                                                    value: tempD.valueText,
+                                                                    unit: tempD.tileUnit,
                                                                     systemImage: "thermometer",
                                                                     sparkValues: recoverySparklines.temp,
                                 sparkSpan: sparkSpan(.wristTemp, recoverySparklines.temp),
                                 sparkLabel: sparkLabel("Wrist temperature", recoverySparklines.temp),
-                                                                    delta: readiness.tempDelta,
-                                                                    deltaUnit: "°C",
-                                                                    higherIsBetter: false,
+                                                                    deltaText: tempD.deltaWithUnit,
+                                                                    deltaSuffix: tempD.baselineName?.suffix ?? "",
+                                                                    tone: tempD.tone,
                                                                     metric: .wristTemp,
                                                                     history: history,
                                                                     readiness: readiness,
@@ -604,15 +613,15 @@ struct ContentView: View {
                                 MetricTile(
                                                                     title: "Resp Rate",
                                                                     subtitle: "Sleep avg",
-                                                                    value: fmt1(latestRespRate),
-                                                                    unit: "br/min",
+                                                                    value: rrD.valueText,
+                                                                    unit: rrD.tileUnit,
                                                                     systemImage: "lungs.fill",
                                                                     sparkValues: recoverySparklines.rr,
                                 sparkSpan: sparkSpan(.respRate, recoverySparklines.rr),
                                 sparkLabel: sparkLabel("Respiratory rate", recoverySparklines.rr),
-                                                                    delta: readiness.rrDelta,
-                                                                    deltaUnit: "br/min",
-                                                                    higherIsBetter: false,
+                                                                    deltaText: rrD.deltaWithUnit,
+                                                                    deltaSuffix: rrD.baselineName?.suffix ?? "",
+                                                                    tone: rrD.tone,
                                                                     metric: .respRate,
                                                                     history: history,
                                                                     readiness: readiness,
@@ -636,7 +645,6 @@ struct ContentView: View {
                                 sparkValues: DaySeries.aligned(history, days: 7) { $0.sleepCompositeScore },
                                 sparkSpan: MetricBands.chartSpan(.sleepQuality, reference: nil),
                                 sparkLabel: "Sleep quality, last 7 days",
-                                higherIsBetter: true,
                                 metric: .sleepEff,
                                 history: history,
                                 readiness: readiness,
@@ -648,15 +656,15 @@ struct ContentView: View {
                             MetricTile(
                                 title: "Sleep Efficiency",
                                 subtitle: "Overnight",
-                                value: readiness.effCur.map { "\(Int(($0 * 100).rounded()))%" } ?? "—",
+                                value: effD.valueText,
                                 unit: "",
                                 systemImage: "bed.double.fill",
                                 sparkValues: recoverySparklines.eff,
                                 sparkSpan: sparkSpan(.sleepEfficiency, recoverySparklines.eff),
                                 sparkLabel: sparkLabel("Sleep efficiency", recoverySparklines.eff),
-                                delta: readiness.effDelta.map { $0 * 100 },
-                                deltaUnit: "pp",
-                                higherIsBetter: true,
+                                deltaText: effD.deltaWithUnit,
+                                deltaSuffix: effD.baselineName?.suffix ?? "",
+                                tone: effD.tone,
                                 metric: .sleepEfficiency,
                                 history: history,
                                 readiness: readiness,
@@ -702,41 +710,25 @@ struct ContentView: View {
                                                             MetricTile(title: "Workouts", subtitle: "Today", value: "\(snapshot.workoutCountToday)", unit: "", systemImage: "dumbbell.fill")
                                                         }
 
-                                                        let trimp = history.last?.dailyTrimp ?? 0
-                                                        let trimpBase: Double = {
-                                                            let vals = history.dropLast().compactMap { $0.dailyTrimp }.filter { $0 > 0 }
-                                                            guard !vals.isEmpty else { return 0.0 }
-                                                            return vals.reduce(0, +) / Double(vals.count)
-                                                        }()
-                                                        let trimpDelta: Double? = (trimp > 0 && trimpBase > 0) ? trimp - trimpBase : nil
+                                                        // Loads have no engine baseline (Phase 8): value only, neutral, no delta. The
+                                                        // current day is partial, so it is labelled and never compared.
+                                                        let trimpD = MetricPresentation.trainingLoad(today: history.last)
+                                                        let strengthD = MetricPresentation.strengthLoad(today: history.last)
                                                         MetricTile(
                                                             title: "Training Load",
-                                                            subtitle: "TRIMP score",
-                                                            value: trimp > 0 ? "\(Int(trimp.rounded()))" : "—",
+                                                            subtitle: DayCompleteness.subtitle("TRIMP score", dayISO: history.last?.dayISO),
+                                                            value: trimpD.valueText,
                                                             unit: "",
                                                             systemImage: "bolt.heart.fill",
-                                                            delta: trimpDelta,
-                                                                                                deltaUnit: "pts",
-                                                                                                higherIsBetter: false,
                                                             metric: .trainingLoad,
                                                             onTap: { selectedMetric = $0 }
                                                         )
-                            let ml = history.last?.mechanicalLoad ?? 0
-                            let mlBase: Double = {
-                                let vals = history.dropLast().compactMap { $0.mechanicalLoad }.filter { $0 > 0 }
-                                guard !vals.isEmpty else { return 0.0 }
-                                return vals.reduce(0, +) / Double(vals.count)
-                            }()
-                            let mlDelta: Double? = (ml > 0 && mlBase > 0) ? ml - mlBase : nil
                             MetricTile(
                                 title: "Strength Load",
-                                subtitle: "Volume score",
-                                value: ml > 0 ? "\(Int(ml.rounded()))" : "—",
+                                subtitle: DayCompleteness.subtitle("Volume score", dayISO: history.last?.dayISO),
+                                value: strengthD.valueText,
                                 unit: "",
                                 systemImage: "dumbbell.fill",
-                                delta: mlDelta,
-                                deltaUnit: "",
-                                higherIsBetter: false,
                                 metric: .strengthLoad,
                                 onTap: { selectedMetric = $0 }
                             )
@@ -974,9 +966,9 @@ struct ContentView: View {
             WidgetProjection(
                 truth: readiness.truth,
                 flagCount: readiness.flags.count,
-                rhr: snapshot.restingHR,
-                hrv: snapshot.hrv,
-                sleepHours: snapshot.sleepHours,
+                rhr: history.last?.restingHR.map { Int($0.rounded()) },
+                hrv: history.last?.hrvMS.map { Int($0.rounded()) },
+                sleepHours: history.last?.sleepHours,
                 rhrSeries: DaySeries.aligned(history, days: 28) { $0.restingHR },
                 hrvSeries: DaySeries.aligned(history, days: 28) { $0.hrvMS },
                 sleepSeries: DaySeries.aligned(history, days: 28) { $0.sleepHours },
@@ -1321,10 +1313,9 @@ fileprivate struct MetricTile: View {
     var sparkValues: [Double?]? = nil
     var sparkSpan: Double? = nil
     var sparkLabel: String? = nil
-    var delta: Double? = nil
-    var deltaUnit: String = ""
-    var deltaSuffix: String = "vs avg"
-    var higherIsBetter: Bool = true
+    var deltaText: String? = nil        // preformatted by MetricPresentation ("+1.9 bpm")
+    var deltaSuffix: String = ""        // the baseline name ("vs 28d median")
+    var tone: MetricTone = .neutral     // from the engine's scoring bands
     var metric: HealthMetric? = nil
     var history: [DailyHealthPoint] = []
     var readiness: ReadinessResult? = nil
@@ -1384,15 +1375,15 @@ fileprivate struct MetricTile: View {
                 }
             }
 
-            if let d = delta {
-                let noise = abs(d) < 0.3
-                let favorable = higherIsBetter ? d > 0 : d < 0
-                let color: Color = noise
-                    ? Color.secondary.opacity(0.6)
-                    : favorable ? Color.green.opacity(0.8) : Color.orange.opacity(0.9)
-                let sign = d > 0 ? "+" : ""
-                let numStr = String(format: abs(d) < 10 ? "%.1f" : "%.0f", d)
-                Text("\(sign)\(numStr) \(deltaUnit) \(deltaSuffix)")
+            if let deltaText {
+                let color: Color = {
+                    switch tone {
+                    case .favorable:   return Color.green.opacity(0.8)
+                    case .unfavorable: return Color.orange.opacity(0.9)
+                    case .neutral:     return Color.secondary.opacity(0.6)
+                    }
+                }()
+                Text(deltaSuffix.isEmpty ? deltaText : "\(deltaText) \(deltaSuffix)")
                     .font(.caption2.weight(.medium))
                     .foregroundColor(color)
             }

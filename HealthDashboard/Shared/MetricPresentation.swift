@@ -27,6 +27,9 @@ nonisolated struct MetricDisplay: Equatable {
     /// Why there is no baseline, when there is none by design ("not scored").
     let unavailableNote: String?
 
+    /// Unit for a tile value: none when the value is "—".
+    var tileUnit: String { valueText == "—" ? "" : unit }
+
     /// "+1.9 bpm"
     var deltaWithUnit: String? {
         guard let deltaText else { return nil }

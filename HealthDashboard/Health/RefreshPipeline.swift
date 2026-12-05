@@ -122,9 +122,9 @@ final class RefreshPipeline {
             WidgetProjection(
                 truth: readiness.truth,
                 flagCount: readiness.flags.count,
-                rhr: snapshot.restingHR,
-                hrv: snapshot.hrv,
-                sleepHours: snapshot.sleepHours,
+                rhr: last.restingHR.map { Int($0.rounded()) },
+                hrv: last.hrvMS.map { Int($0.rounded()) },
+                sleepHours: last.sleepHours,
                 rhrSeries: DaySeries.aligned(points, days: 28) { $0.restingHR },
                 hrvSeries: DaySeries.aligned(points, days: 28) { $0.hrvMS },
                 sleepSeries: DaySeries.aligned(points, days: 28) { $0.sleepHours },

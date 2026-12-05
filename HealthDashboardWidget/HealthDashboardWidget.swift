@@ -93,15 +93,15 @@ struct HealthDashboardWidgetEntryView: View {
             headerCompact
 
             metricRow(label: "RHR",
-                      value: projection.map { "\($0.rhr)" } ?? "—",
+                      value: projection?.rhr.map { "\($0)" } ?? "—",
                       series: rhrSeries, signal: .rhr)
 
             metricRow(label: "HRV",
-                      value: projection.map { "\($0.hrv) ms" } ?? "—",
+                      value: projection?.hrv.map { "\($0) ms" } ?? "—",
                       series: hrvSeries, signal: .hrv)
 
             metricRow(label: "Sleep",
-                      value: projection.map { String(format: "%.1f h", $0.sleepHours) } ?? "—",
+                      value: projection?.sleepHours.map { String(format: "%.1f h", $0) } ?? "—",
                       series: sleepSeries, signal: .sleep)
         }
         .padding(outerPadding)
