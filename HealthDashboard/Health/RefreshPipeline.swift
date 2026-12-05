@@ -125,9 +125,9 @@ final class RefreshPipeline {
                 rhr: snapshot.restingHR,
                 hrv: snapshot.hrv,
                 sleepHours: snapshot.sleepHours,
-                rhrSeries: points.suffix(28).map { $0.restingHR },
-                hrvSeries: points.suffix(28).map { $0.hrvMS },
-                sleepSeries: points.suffix(28).map { $0.sleepHours },
+                rhrSeries: DaySeries.aligned(points, days: 28) { $0.restingHR },
+                hrvSeries: DaySeries.aligned(points, days: 28) { $0.hrvMS },
+                sleepSeries: DaySeries.aligned(points, days: 28) { $0.sleepHours },
                 updatedAt: snapshot.updatedAt
             )
         )

@@ -114,6 +114,22 @@ enum HealthMetric: String, Identifiable {
         }
     }
 
+    /// The presentation signal this metric charts (nil: no engine band, so no minimum span).
+    var signal: MetricSignal? {
+        switch self {
+        case .rhr: return .rhr
+        case .hrv: return .hrv
+        case .sleep: return .sleep
+        case .wristTemp: return .wristTemp
+        case .respRate: return .respRate
+        case .sleepEff: return .sleepQuality
+        case .sleepEfficiency: return .sleepEfficiency
+        case .spo2: return .spo2
+        case .trainingLoad: return .trainingLoad
+        case .strengthLoad: return .strengthLoad
+        }
+    }
+
     func formatValue(_ v: Double) -> String {
         switch self {
         case .rhr:      return "\(Int(v.rounded())) bpm"
@@ -177,6 +193,16 @@ struct MetricDetailView: View {
     let readiness: ReadinessResult
 
     private var allValues: [Double?] { metric.values(from: history) }
+
+    /// 28 calendar-day slots ending at the last history day (nil = gap in the line).
+    private var chartValues: [Double?] {
+        DaySeries.aligned(dayISOs: history.map(\.dayISO), values: allValues, days: 28)
+    }
+
+    private var chartSpan: Double? {
+        guard let signal = metric.signal else { return nil }
+        return MetricBands.chartSpan(signal, reference: baseline ?? hdMedian(chartValues.compactMap { $0 }))
+    }
     private var presentValues: [Double] { allValues.compactMap { $0 } }
 
     private var baseline: Double? {
@@ -350,22 +376,21 @@ struct MetricDetailView: View {
 
                     ZStack(alignment: .topLeading) {
                         Sparkline(
-                                                    values: allValues,
-                                                    lineWidth: 2.5,
-                                                    height: 100,
-                                                    showDot: true,
-                                                    showRangeBand: false
-                                                )
+                            values: chartValues,
+                            lineWidth: 2.5,
+                            height: 100,
+                            showDot: true,
+                            showRangeBand: false,
+                            minSpan: chartSpan,
+                            accessibilityLabel: DaySeries.accessibilityLabel(
+                                name: metric.title, days: chartValues.count,
+                                latest: chartValues.last(where: { $0 != nil }).flatMap { $0 }.map { metric.formatValue($0) })
+                        )
                         .frame(height: 100)
 
-                        // Baseline reference line
-                        if let b = baseline {
-                            let present = allValues.compactMap { $0 }
-                            let minV = present.min() ?? 0
-                            let maxV = present.max() ?? 1
-                            let range = max(maxV - minV, 0.0001)
-                            let t = (b - minV) / range
-                            let yFrac = CGFloat(1.0 - t)
+                        // Baseline reference line, on the same y window as the sparkline
+                        if let b = baseline, let w = SparklineLayout.window(present: chartValues.compactMap { $0 }, minSpan: chartSpan) {
+                            let yFrac = CGFloat(SparklineLayout.y(b, lo: w.lo, hi: w.hi))
 
                             GeometryReader { geo in
                                 Path { path in
@@ -381,6 +406,10 @@ struct MetricDetailView: View {
                         }
                     }
                     .frame(height: 100)
+
+                    Text(DaySeries.caption(days: chartValues.count, endISO: history.last?.dayISO))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
 
                     if let b = baseline {
                         HStack {

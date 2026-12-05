@@ -82,17 +82,31 @@ struct ContentView: View {
 
     private var latestRespRate: Double? { latestNonNil(\.respiratoryRate) }
 
-    private var recoverySparklines: (rhr: [Double], hrv: [Double], sleep: [Double], temp: [Double], rr: [Double], eff: [Double]) {
-            let pts = Array(history.suffix(7))
-            return (
-                rhr:   pts.compactMap { $0.restingHR.map { Double($0) } },
-                hrv:   pts.compactMap { $0.hrvMS },
-                sleep: pts.compactMap { $0.sleepHours },
-                temp:  pts.compactMap { $0.wristTempDeltaC },
-                rr:    pts.compactMap { $0.respiratoryRate },
-                            eff:   EfficiencySeries.perNight(pts).compactMap { $0 }
-                        )
-                    }
+    /// 7 calendar-day slots ending at the last history day (SparklineLayout draws nil as a gap).
+    private var recoverySparklines: (rhr: [Double?], hrv: [Double?], sleep: [Double?], temp: [Double?], rr: [Double?], eff: [Double?]) {
+        func series(_ f: @escaping (DailyHealthPoint) -> Double?) -> [Double?] {
+            DaySeries.aligned(history, days: 7, value: f)
+        }
+        return (
+            rhr:   series { $0.restingHR },
+            hrv:   series { $0.hrvMS },
+            sleep: series { $0.sleepHours },
+            temp:  series { $0.wristTempDeltaC },
+            rr:    series { $0.respiratoryRate },
+            eff:   DaySeries.aligned(dayISOs: history.map(\.dayISO), values: EfficiencySeries.perNight(history), days: 7)
+        )
+    }
+
+    /// Minimum y-span for a tile sparkline: three engine first-steps (MetricBands); relative steps use the
+    /// given reference, else the series median.
+    private func sparkSpan(_ signal: MetricSignal, _ series: [Double?], reference: Double? = nil) -> Double? {
+        MetricBands.chartSpan(signal, reference: reference ?? hdMedian(series.compactMap { $0 }))
+    }
+
+    private func sparkLabel(_ name: String, _ series: [Double?]) -> String {
+        let latest = series.last(where: { $0 != nil }).flatMap { $0 }.map { String(format: $0 >= 10 ? "%.0f" : "%.1f", $0) }
+        return DaySeries.accessibilityLabel(name: name, days: series.count, latest: latest)
+    }
     private var latestSpO2: Double? { latestNonNil(\.spo2Pct) }
     
     private func fmtSigned1(_ v: Double?) -> String {
@@ -483,6 +497,8 @@ struct ContentView: View {
                                                             unit: "bpm",
                                                             systemImage: "heart.fill",
                                                             sparkValues: recoverySparklines.rhr,
+                                sparkSpan: sparkSpan(.rhr, recoverySparklines.rhr),
+                                sparkLabel: sparkLabel("Resting HR", recoverySparklines.rhr),
                                                             delta: readiness.rhrDelta,
                                                             deltaUnit: "bpm",
                                                             higherIsBetter: false,
@@ -512,6 +528,8 @@ struct ContentView: View {
                                                             unit: "ms",
                                                             systemImage: "waveform.path.ecg",
                                                             sparkValues: recoverySparklines.hrv,
+                                sparkSpan: sparkSpan(.hrv, recoverySparklines.hrv, reference: MetricPresentation.hrv(result: readiness, today: history.last).baselineValue),
+                                sparkLabel: sparkLabel("HRV", recoverySparklines.hrv),
                                                             delta: readiness.hrvDelta,
                                                             deltaUnit: "ms",
                                                             higherIsBetter: true,
@@ -541,6 +559,8 @@ struct ContentView: View {
                                                             unit: "",
                                                             systemImage: "bed.double.fill",
                                                             sparkValues: recoverySparklines.sleep,
+                                sparkSpan: sparkSpan(.sleep, recoverySparklines.sleep),
+                                sparkLabel: sparkLabel("Sleep", recoverySparklines.sleep),
                                                             delta: readiness.sleepDelta,
                                                             deltaUnit: "h",
                                                             deltaSuffix: "vs target",
@@ -559,6 +579,8 @@ struct ContentView: View {
                                                                     unit: "°C",
                                                                     systemImage: "thermometer",
                                                                     sparkValues: recoverySparklines.temp,
+                                sparkSpan: sparkSpan(.wristTemp, recoverySparklines.temp),
+                                sparkLabel: sparkLabel("Wrist temperature", recoverySparklines.temp),
                                                                     delta: readiness.tempDelta,
                                                                     deltaUnit: "°C",
                                                                     higherIsBetter: false,
@@ -586,6 +608,8 @@ struct ContentView: View {
                                                                     unit: "br/min",
                                                                     systemImage: "lungs.fill",
                                                                     sparkValues: recoverySparklines.rr,
+                                sparkSpan: sparkSpan(.respRate, recoverySparklines.rr),
+                                sparkLabel: sparkLabel("Respiratory rate", recoverySparklines.rr),
                                                                     delta: readiness.rrDelta,
                                                                     deltaUnit: "br/min",
                                                                     higherIsBetter: false,
@@ -609,7 +633,9 @@ struct ContentView: View {
                                 value: sleepQualityTile.value,
                                 unit: sleepQualityTile.unit,
                                 systemImage: "bed.double.fill",
-                                sparkValues: history.suffix(7).compactMap { $0.sleepCompositeScore },
+                                sparkValues: DaySeries.aligned(history, days: 7) { $0.sleepCompositeScore },
+                                sparkSpan: MetricBands.chartSpan(.sleepQuality, reference: nil),
+                                sparkLabel: "Sleep quality, last 7 days",
                                 higherIsBetter: true,
                                 metric: .sleepEff,
                                 history: history,
@@ -626,6 +652,8 @@ struct ContentView: View {
                                 unit: "",
                                 systemImage: "bed.double.fill",
                                 sparkValues: recoverySparklines.eff,
+                                sparkSpan: sparkSpan(.sleepEfficiency, recoverySparklines.eff),
+                                sparkLabel: sparkLabel("Sleep efficiency", recoverySparklines.eff),
                                 delta: readiness.effDelta.map { $0 * 100 },
                                 deltaUnit: "pp",
                                 higherIsBetter: true,
@@ -949,9 +977,9 @@ struct ContentView: View {
                 rhr: snapshot.restingHR,
                 hrv: snapshot.hrv,
                 sleepHours: snapshot.sleepHours,
-                rhrSeries: history.suffix(28).map { $0.restingHR },
-                hrvSeries: history.suffix(28).map { $0.hrvMS },
-                sleepSeries: history.suffix(28).map { $0.sleepHours },
+                rhrSeries: DaySeries.aligned(history, days: 28) { $0.restingHR },
+                hrvSeries: DaySeries.aligned(history, days: 28) { $0.hrvMS },
+                sleepSeries: DaySeries.aligned(history, days: 28) { $0.sleepHours },
                 updatedAt: snapshot.updatedAt
             )
         )
@@ -1290,7 +1318,9 @@ fileprivate struct MetricTile: View {
     let unit: String
     let systemImage: String
     var isDateTime: Bool = false
-    var sparkValues: [Double]? = nil
+    var sparkValues: [Double?]? = nil
+    var sparkSpan: Double? = nil
+    var sparkLabel: String? = nil
     var delta: Double? = nil
     var deltaUnit: String = ""
     var deltaSuffix: String = "vs avg"
@@ -1333,8 +1363,8 @@ fileprivate struct MetricTile: View {
 
                 Spacer()
 
-                if let vals = sparkValues, vals.count >= 3 {
-                    Sparkline(values: vals.map { Optional($0) })
+                if let vals = sparkValues, vals.compactMap({ $0 }).count >= 3 {
+                    Sparkline(values: vals, minSpan: sparkSpan, accessibilityLabel: sparkLabel)
                         .frame(width: 44, height: 18)
                         .opacity(0.5)
                 }

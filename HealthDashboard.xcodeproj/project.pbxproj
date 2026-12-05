@@ -140,14 +140,16 @@
 				Shared/BodyMeasurementsUI.swift,
 				Shared/DashboardCard.swift,
 				Shared/DXAUI.swift,
+				Shared/DaySeries.swift,
 				Shared/EfficiencySeries.swift,
-				Shared/ReadinessPresentation.swift,
 				Shared/MetricBands.swift,
 				Shared/MetricPresentation.swift,
+				Shared/ReadinessPresentation.swift,
 				Shared/SharedHealthSnapshot.swift,
 				Shared/SignedFormat.swift,
 				Shared/SleepQualityTileModel.swift,
 				Shared/Sparkline.swift,
+				Shared/SparklineLayout.swift,
 				Shared/TrendUI.swift,
 			);
 			target = D55406C02F219CCF00967963 /* HealthDashboardWidgetExtension */;

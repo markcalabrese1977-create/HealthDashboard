@@ -94,15 +94,15 @@ struct HealthDashboardWidgetEntryView: View {
 
             metricRow(label: "RHR",
                       value: projection.map { "\($0.rhr)" } ?? "—",
-                      series: rhrSeries)
+                      series: rhrSeries, signal: .rhr)
 
             metricRow(label: "HRV",
                       value: projection.map { "\($0.hrv) ms" } ?? "—",
-                      series: hrvSeries)
+                      series: hrvSeries, signal: .hrv)
 
             metricRow(label: "Sleep",
                       value: projection.map { String(format: "%.1f h", $0.sleepHours) } ?? "—",
-                      series: sleepSeries)
+                      series: sleepSeries, signal: .sleep)
         }
         .padding(outerPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -194,7 +194,7 @@ struct HealthDashboardWidgetEntryView: View {
     }
 
     @ViewBuilder
-    private func metricRow(label: String, value: String, series: [Double?]) -> some View {
+    private func metricRow(label: String, value: String, series: [Double?], signal: MetricSignal) -> some View {
         HStack(alignment: .center, spacing: isSmall ? 8 : 10) {
             VStack(alignment: .leading, spacing: rowSpacing) {
                 Text(label)
@@ -213,7 +213,9 @@ struct HealthDashboardWidgetEntryView: View {
 
             Spacer(minLength: 6)
 
-            Sparkline(values: series, height: sparkHeight, showDot: true, showRangeBand: true)
+            Sparkline(values: series, height: sparkHeight, showDot: true, showRangeBand: true,
+                      minSpan: MetricBands.chartSpan(signal, reference: hdMedian(series.compactMap { $0 })),
+                      accessibilityLabel: DaySeries.accessibilityLabel(name: label, days: series.count, latest: value))
                 .frame(width: sparkWidth, height: sparkHeight)
                 .environment(\.colorScheme, .dark)     // ✅ forces white-ish strokes
                 .opacity(0.95)
