@@ -9,6 +9,32 @@ import XCTest
 
 final class ReadinessParityTests: XCTestCase {
 
+    // The engine reads today's mechanical load from the Elite Performance App Group suite
+    // (MechanicalLoadReader). That suite is shared with another app on the same simulator or device, so a
+    // value written there changes the result. The goldens assume none for today: clear today's key for
+    // the duration of each test and put back whatever was there.
+    private static let mechanicalLoadSuite = "group.com.markcalabrese.eliteperformance"
+    private var savedMechanicalLoad: Any?
+    private var mechanicalLoadKey = ""
+
+    override func setUp() {
+        super.setUp()
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        mechanicalLoadKey = "mechanicalLoad." + f.string(from: Date())
+        let suite = UserDefaults(suiteName: Self.mechanicalLoadSuite)
+        savedMechanicalLoad = suite?.object(forKey: mechanicalLoadKey)
+        suite?.removeObject(forKey: mechanicalLoadKey)
+    }
+
+    override func tearDown() {
+        let suite = UserDefaults(suiteName: Self.mechanicalLoadSuite)
+        if let savedMechanicalLoad { suite?.set(savedMechanicalLoad, forKey: mechanicalLoadKey) }
+        else { suite?.removeObject(forKey: mechanicalLoadKey) }
+        super.tearDown()
+    }
+
     struct Fixture {
         let name: String
         let history: [DailyHealthPoint]
