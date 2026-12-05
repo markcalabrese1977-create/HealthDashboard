@@ -192,6 +192,10 @@ Display it as Apple's number **if** HealthKit exposes it. **Status: not verified
 
 - Refresh note shows the last user-tap time and can disagree with 'As of' after auto/foreground refreshes; update it on any successful refresh or auto-hide after ~60 s.
 
+- A refresh after midnight on thin overnight data (the new day's point has little or no sleep/HRV/RHR yet) is treated as a current verdict by the widget freshness rule. Defining a complete night is deferred to the engine work.
+- The Watch complication has the same staleness gap as the iPhone widget had: `WatchPayload` carries only `updatedAt` (no verdict day), its timeline is one entry with a 12 h policy, and it shows no time or staleness state.
+- Small widget metric labels (RHR/HRV/Sleep) truncate to one letter and the values to one digit: the fixed 78 pt sparkline leaves the label column about 28 pt on iPhone 17 (iOS 27 content margins plus 10 pt padding). Pre-existing: the build before the staleness work renders the same.
+
 ### Decisions
 
 - `diagnostic/verdict-write-trace-rebased` — parked; persistManual stale-write fixed in 3701b53, trace no longer needed. Delete after 30 days if unused. (Parked 2026-11-17. The old `origin/diagnostic/verdict-write-trace` `bfeee36` was deleted after `git cherry` showed its patch already in `-rebased`; the local branch now tracks `-rebased`.)
