@@ -152,6 +152,7 @@
 				Shared/Sparkline.swift,
 				Shared/SparklineLayout.swift,
 				Shared/TrendUI.swift,
+				Shared/WindowedStats.swift,
 			);
 			target = D55406C02F219CCF00967963 /* HealthDashboardWidgetExtension */;
 		};
