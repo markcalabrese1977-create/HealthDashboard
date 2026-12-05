@@ -67,6 +67,21 @@ struct HealthDashboardApp: App {
                 let gate = ObserverCompletionGate(completion: completionHandler)
                 guard error == nil else {
                     gate.complete(.error)
+                    #if DEBUG
+                    // No fetch is attempted; record that HealthKit itself reported an error.
+                    let described = error.map(RefreshDurationLog.describe)
+                    Task { @MainActor in
+                        let state = AppStateSnapshot.current()
+                        RefreshDurationLog.record(RefreshDurationEntry(
+                            date: Date(), ms: 0, outcome: RefreshDurationLog.observerErrorOutcome,
+                            source: RefreshSource.observer.rawValue, joined: false,
+                            appStateStart: state.appState, appStateEnd: state.appState,
+                            protectedDataAtStart: state.protectedDataAvailable,
+                            protectedDataAtEnd: state.protectedDataAvailable,
+                            completedBy: ObserverCompletionGate.Reason.error.rawValue,
+                            errorDescription: described))
+                    }
+                    #endif
                     return
                 }
                 gate.armTimeout(seconds: ObserverTuning.completionTimeoutSeconds)
@@ -86,7 +101,7 @@ struct HealthDashboardApp: App {
                     let clock = ContinuousClock()
                     let started = clock.now
                     var joined = false
-                    func logDuration(_ outcome: String, scope: String? = nil) async {
+                    func logDuration(_ outcome: String, scope: String? = nil, error: Error? = nil) async {
                         let endState = await AppStateSnapshot.current()
                         await RefreshDurationLog.record(RefreshDurationEntry(
                             date: Date(),
@@ -95,6 +110,9 @@ struct HealthDashboardApp: App {
                             appStateStart: startState.appState, appStateEnd: endState.appState,
                             protectedDataAtStart: startState.protectedDataAvailable,
                             protectedDataAtEnd: endState.protectedDataAvailable,
+                            // nil = nobody has called the handler yet, so the work is the one finishing it.
+                            completedBy: (gate.completedBy ?? .work).rawValue,
+                            errorDescription: error.map(RefreshDurationLog.describe),
                             scope: scope))
                     }
                     #endif
@@ -103,17 +121,19 @@ struct HealthDashboardApp: App {
                     case .proceed:
                         break
                     case .protectedDataUnavailable:
+                        gate.complete(.earlyExit)
                         #if DEBUG
                         await logDuration(RefreshDurationLog.protectedDataUnavailableOutcome)
                         #endif
-                        gate.complete(.earlyExit)
                         return
                     case .authorizationNeeded:
                         #if DEBUG
                         print("🔐 Background delivery skipped: authorization request status=\(String(describing: requestStatus))")
-                        await logDuration(ObserverPreflight.authorizationNeededOutcome)
                         #endif
                         gate.complete(.earlyExit)
+                        #if DEBUG
+                        await logDuration(ObserverPreflight.authorizationNeededOutcome)
+                        #endif
                         return
                     }
 
@@ -141,7 +161,8 @@ struct HealthDashboardApp: App {
                         // Expiry drops the fetch (its queries are stopped), so it surfaces here as a cancellation.
                         let expired = error is CancellationError || (error as? HealthKitManager.FetchError) == .abandoned
                         let discarded = (error as? HealthKitManager.FetchError) == .supersededByFullFetch
-                        await logDuration(discarded ? "discarded" : (expired ? "expired" : "error"), scope: HealthKitManager.shared.lastStartedScope?.label)
+                        await logDuration(discarded ? "discarded" : (expired ? "expired" : "error"),
+                                          scope: HealthKitManager.shared.lastStartedScope?.label, error: error)
                         #endif
                         print("⚠️ Background HealthKit fetch failed: \(error)")
                     }

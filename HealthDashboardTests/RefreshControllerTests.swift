@@ -194,6 +194,17 @@ final class RefreshControllerTests: XCTestCase {
         XCTAssertEqual(RefreshDurationLog.line(log[0]), "⏱ refresh: \(log[0].ms) ms, outcome=success, source=foreground, joined=true")
     }
 
+    func testErrorEntriesCarryTheErrorDescriptionAndOthersDoNot() async {
+        struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
+        let c = makeController(timeout: 2)
+        _ = await c.run(source: .userTap, fetch: { payload(1) }, apply: { self.apply($0) })
+        _ = await c.run(source: .userTap, fetch: { throw Boom() }, apply: { self.apply($0) })
+        let log = RefreshDurationLog.load()
+        XCTAssertEqual(log.map(\.outcome), ["success", "error"])
+        XCTAssertNil(log[0].errorDescription)
+        XCTAssertEqual(log[1].errorDescription, "Boom: boom")
+    }
+
     func testFailureSetsErrorTextAndResetsRefreshing() async {
         struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
         let c = makeController(timeout: 2)

@@ -195,6 +195,7 @@ Display it as Apple's number **if** HealthKit exposes it. **Status: not verified
 ### Decisions
 
 - `diagnostic/verdict-write-trace-rebased` — parked; persistManual stale-write fixed in 3701b53, trace no longer needed. Delete after 30 days if unused. (Parked 2026-11-17. The old `origin/diagnostic/verdict-write-trace` `bfeee36` was deleted after `git cherry` showed its patch already in `-rebased`; the local branch now tracks `-rebased`.)
+- Narrow background fetch (decided 2026-12-02, not built): build it only if a background run exceeds 28 s, times out, or expires (read from the `refreshDurations` dump: `⏱ background:` lines and `completedBy=timeout`). If built, narrow only `fetchSleepWindowRHR` and `fetchSleepWindowHRV` to the last N nights and reuse stored days for the rest; no other fetch changes. Raising the observer task priority above `.utility` is not part of this.
 - The two HD stashes and the EP stash: patch-exported; apply or drop.
 - Worktree layout (2026-11-17): `~/Projects/HealthDashboard` is on `main` (two uncommitted Xcode xcscheme edits carried over; not ours to commit); `~/Projects/HealthDashboard-vo2max` is on `test/vo2max-on-main`. The `HealthDashboard-main` worktree was removed. The `diagnostic/verdict-write-trace` branch is local with no worktree.
 
