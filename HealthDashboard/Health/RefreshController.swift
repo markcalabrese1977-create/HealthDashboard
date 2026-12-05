@@ -30,7 +30,8 @@ enum RefreshError: LocalizedError {
 enum RefreshGate {
     static func mayStart(source: RefreshSource, appState: String) -> Bool {
         switch source {
-        case .foreground, .autoLoop: return appState != "background"
+        // Only a state known to be on screen. "background" and anything unrecognised ("unknown") are blocked.
+        case .foreground, .autoLoop: return appState == "active" || appState == "inactive"
         case .userTap, .observer: return true
         }
     }
