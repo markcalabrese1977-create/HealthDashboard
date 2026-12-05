@@ -191,6 +191,14 @@ Display it as Apple's number **if** HealthKit exposes it. **Status: not verified
 ### Follow-ups
 
 - Refresh note shows the last user-tap time and can disagree with 'As of' after auto/foreground refreshes; update it on any successful refresh or auto-hide after ~60 s.
+- **UI audit follow-ups (2026-12-05, branch `ui-consistency`; deliberately left out of that branch):**
+  - **#11** Weekly narrative text (`WeeklySummaryView`) is built from direction alone with a 0.5 threshold on every unit, so "Resting HR elevated… watch for accumulated fatigue" can sit beside a "Strong week" pill and ignores the engine's ±2 bpm tolerance.
+  - **#12** `ReadinessEngine.driverReason` ("Sleep", positive: "Above your target — a strong recovery night.") fires at `cur > median + 0.5`, not above target; it can be false when the 28-day median is under 7 h. Engine file — needs its own gate.
+  - **#13** Load baselines disagree: the dashboard Training Load / Strength Load tiles use a MEAN of prior days > 0, the engine's `loadMod` uses a MEDIAN TRIMP baseline, and the detail views use a third rule.
+  - **#17** Lean mass: dashboard "Lean Mass (7d Δ)" is last − first of the last 7 points; `BodyMetricDetailView` shows a linear-regression slope × 7 per week.
+  - **`wristTempDeltaC`** (`DailyHealthPoint`): the name and comment say "deviation from baseline" but the field stores absolute °C (device log: Temp=36.28, TempBase=36.60). Fix the comment only; do not rename (it is a Codable key).
+  - **Latent snapshot bug (Inferred, not run):** `persistManual` stamps `snapshot.updatedAt = Date()` with no fetch, so the next `SnapshotMerge.merged` sees `snapIsToday == true` and skips the new-day path: yesterday's HRV/sleep survive unless the fetched value moved (HRV mismatch, or sleep by > 5 min) and load fields are not zeroed first. Tile and widget values stop depending on this once they read `history.last` (UI-consistency commit 5).
+  - **Hold wording edge:** the hysteresis gate also holds green→yellow when there is no record for yesterday at all (first run), where "Held from yesterday" is not literally true.
 
 ### Decisions
 
