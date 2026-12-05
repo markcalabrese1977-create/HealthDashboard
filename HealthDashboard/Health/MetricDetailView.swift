@@ -259,6 +259,19 @@ struct MetricDetailView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.top, 4)
+                } else if metric == .sleepEff {
+                    // No attached result yet (first launch after an update, or the stored one is for
+                    // another day): same identity as the tile, from the night's persisted composite.
+                    let model = SleepQualityTileModel.make(sleepQuality: readiness.sleepQuality,
+                                                           lastPoint: history.last)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.value)
+                            .font(.system(size: 48, weight: .bold, design: .rounded))
+                        Text("\(model.subtitle) · composite / 100")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 4)
                 } else if metric == .sleepEfficiency {
                     // Efficiency hero: values sourced from the engine (same computation the
                     // detractor fired on) — not re-derived from history so the tile's norm

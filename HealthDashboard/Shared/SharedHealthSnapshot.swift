@@ -711,6 +711,11 @@ enum SharedStore {
     // Widget projection (dumb-mirror render payload; see WidgetProjection)
     static let widgetProjectionKey = "health.widgetProjection.v1"
 
+    // Last attached Sleep Quality result, keyed by the history day it was computed for. The
+    // composite is not a field of the engine's output, so without this the dashboard has none
+    // until the first refresh of a launch (the tile would show a different metric meanwhile).
+    static let sleepQualityKey = "health.sleepQuality.latest.v1"
+
     // History (28d preferred; fallback to legacy 7d key)
     static let historyKey7  = "health.history.7d.v1"     // legacy
     static let historyKey28 = "health.history.28d.v1"    // current
@@ -816,6 +821,28 @@ enum SharedStore {
 
         log("📥 load(widgetProjection) -> truth=\(decoded.truth.rawValue) flags=\(decoded.flagCount) RHR=\(decoded.rhr) HRV=\(decoded.hrv) Sleep=\(String(format: "%.1f", decoded.sleepHours)) updatedAt=\(decoded.updatedAt)")
         return decoded
+    }
+
+    private struct StoredSleepQuality: Codable {
+        let dayISO: String
+        let result: SleepQualityResult
+    }
+
+    /// Persists the result the pipeline just attached, for `history.last`'s day.
+    static func saveSleepQuality(_ result: SleepQualityResult?, dayISO: String?) {
+        guard let d = defaults(), let result, let dayISO else { return }
+        if let data = try? JSONEncoder().encode(StoredSleepQuality(dayISO: dayISO, result: result)) {
+            d.set(data, forKey: sleepQualityKey)
+        }
+    }
+
+    /// The stored result, only if it was computed for `dayISO` (never a previous day's).
+    static func loadSleepQuality(forDayISO dayISO: String?) -> SleepQualityResult? {
+        guard let dayISO,
+              let data = defaults()?.data(forKey: sleepQualityKey),
+              let stored = try? JSONDecoder().decode(StoredSleepQuality.self, from: data),
+              stored.dayISO == dayISO else { return nil }
+        return stored.result
     }
 
     static func saveWidgetProjection(_ projection: WidgetProjection) {

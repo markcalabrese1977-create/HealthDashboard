@@ -606,42 +606,44 @@ struct ContentView: View {
                                                                 )
                             }
 
-                            // Sleep Quality composite (Phase 5) replaces the raw efficiency
-                            // gauge as the headline sleep tile. Composite is today-only (no
-                            // per-day history series), so no sparkline. Falls back to the raw
-                            // efficiency ratio until a composite exists (pre-first-fetch, or an
-                            // unstaged night the engine returns .unavailable for).
-                            if let sq = readiness.sleepQuality, sq != .unavailable {
-                                MetricTile(
-                                                                    title: "Sleep Quality",
-                                                                    subtitle: sq.verdict.title,
-                                                                    value: "\(Int(sq.composite.rounded()))",
-                                                                    unit: "/100",
-                                                                    systemImage: "bed.double.fill",
-                                                                    sparkValues: history.suffix(7).compactMap { $0.sleepCompositeScore },
-                                                                    higherIsBetter: true,
-                                                                    metric: .sleepEff,
-                                                                    history: history,
-                                                                    readiness: readiness,
-                                                                    onTap: { selectedMetric = $0 }
-                                                                )
-                            } else if let eff = latestSleepEff {
-                                MetricTile(
-                                                                    title: "Sleep Eff",
-                                                                    subtitle: "Overnight",
-                                                                    value: "\(Int(eff * 100))%",
-                                                                    unit: "",
-                                                                    systemImage: "bed.double.fill",
-                                                                    sparkValues: recoverySparklines.eff,
-                                                                    delta: readiness.effDelta.map { $0 * 100 },
-                                                                    deltaUnit: "%",
-                                                                    higherIsBetter: true,
-                                                                    metric: .sleepEfficiency,
-                                                                    history: history,
-                                                                    readiness: readiness,
-                                                                    onTap: { selectedMetric = $0 }
-                                                                )
-                            }
+                            // Sleep Quality: one tile identity at all times. The composite comes from the
+                            // pipeline's attached result, restored at launch from the store (or the night's
+                            // persisted composite); it never falls back to a different metric.
+                            let sleepQualityTile = SleepQualityTileModel.make(
+                                sleepQuality: readiness.sleepQuality,
+                                lastPoint: history.last
+                            )
+                            MetricTile(
+                                title: SleepQualityTileModel.title,
+                                subtitle: sleepQualityTile.subtitle,
+                                value: sleepQualityTile.value,
+                                unit: sleepQualityTile.unit,
+                                systemImage: "bed.double.fill",
+                                sparkValues: history.suffix(7).compactMap { $0.sleepCompositeScore },
+                                higherIsBetter: true,
+                                metric: .sleepEff,
+                                history: history,
+                                readiness: readiness,
+                                onTap: { selectedMetric = $0 }
+                            )
+
+                            // Sleep Efficiency: always present, from the engine (effCur/effDelta); "—" on
+                            // nights the engine's guard rejects.
+                            MetricTile(
+                                title: "Sleep Efficiency",
+                                subtitle: "Overnight",
+                                value: readiness.effCur.map { "\(Int(($0 * 100).rounded()))%" } ?? "—",
+                                unit: "",
+                                systemImage: "bed.double.fill",
+                                sparkValues: recoverySparklines.eff,
+                                delta: readiness.effDelta.map { $0 * 100 },
+                                deltaUnit: "pp",
+                                higherIsBetter: true,
+                                metric: .sleepEfficiency,
+                                history: history,
+                                readiness: readiness,
+                                onTap: { selectedMetric = $0 }
+                            )
 
                             if latestSpO2 != nil {
                                 MetricTile(
@@ -889,7 +891,10 @@ struct ContentView: View {
                 // One explicit evaluation from cached history — holds until the
                 // post-fetch assignment in backfill7Days() replaces it. Cached history can still
                 // end yesterday on the first open of a day; that evaluation is shown but not persisted.
-                readiness = LiveEvaluationPolicy.evaluateForLive(history: history, manual: manual)
+                readiness = LiveEvaluationPolicy.restoringSleepQuality(
+                    LiveEvaluationPolicy.evaluateForLive(history: history, manual: manual),
+                    history: history
+                )
                 refreshWeeklySummary()
             }
             .onChange(of: history) { _, _ in refreshWeeklySummary() }

@@ -143,6 +143,7 @@
 				Shared/ReadinessPresentation.swift,
 				Shared/SharedHealthSnapshot.swift,
 				Shared/SignedFormat.swift,
+				Shared/SleepQualityTileModel.swift,
 				Shared/Sparkline.swift,
 				Shared/TrendUI.swift,
 			);

@@ -57,6 +57,7 @@ final class RefreshPipeline {
                     todaySegments: HealthKitManager.shared.lastNightSegments,
                     dumpTrace: source != .observer   // headline-night trace (DEBUG print) only for foreground runs
                 )
+                SharedStore.saveSleepQuality(result.sleepQuality, dayISO: history.last?.dayISO)
             },
             saveProjection: { SharedStore.saveWidgetProjection($0) },
             sendWatch: { WatchSessionManager.shared.send($0) },
