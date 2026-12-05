@@ -1,36 +1,44 @@
 import Foundation
 
-// App-target only. The weekly summary evaluates ReadinessEngine once per day of the current week
-// (WeeklySummary.build), so it must not run from a SwiftUI body, which re-runs on any state change.
-// This caches the result and rebuilds only when an input changes: the history, the manual inputs, or
-// the calendar day (the week window and the completed-days comparison both depend on today).
-// WeeklySummary.build itself is unchanged and still runs with verdict-log persistence suppressed.
+// App-target only. Builds the weekly summary once per change of its inputs, so it never runs from a
+// SwiftUI body (which re-runs on any state change). Past days come from the verdict log and today from
+// the live result (WeeklyVerdicts); the engine does not run.
 
 struct WeeklySummaryCache {
 
-    typealias Build = ([DailyHealthPoint], ManualReadinessInputs, Date) -> WeeklySummary?
+    typealias Build = ([DailyHealthPoint], WeeklyVerdictInput, Date) -> WeeklySummary?
 
-    private struct Key: Equatable {
+    /// Key for the log-based build: the history (metrics, narrative, load comparison), the week's own
+    /// verdict records, today's live truth, and the week start (which also moves with the calendar day).
+    private struct LogKey: Equatable {
         let history: [DailyHealthPoint]
-        let manual: ManualReadinessInputs
+        let records: [DailyVerdictRecord]
+        let todayTruth: ReadinessStatus?
+        let weekStartISO: String
         let dayISO: String
     }
 
-    private var key: Key?
+    private var logKey: LogKey?
     private var cached: WeeklySummary?
     /// How many times the build closure has run. For tests and DEBUG measurement.
     private(set) var buildCount = 0
 
+    /// `build` is the test seam.
     mutating func summary(
         history: [DailyHealthPoint],
-        manual: ManualReadinessInputs,
+        verdicts: WeeklyVerdictInput,
         today: Date = Date(),
-        build: Build = { WeeklySummary.build(history: $0, manual: $1, today: $2) }
+        build: Build = { WeeklySummary.build(history: $0, verdicts: $1, today: $2) }
     ) -> WeeklySummary? {
-        let newKey = Key(history: history, manual: manual, dayISO: LiveEvaluationPolicy.todayISO(now: today))
-        if newKey == key { return cached }
-        cached = build(history, manual, today)
-        key = newKey
+        let weekStart = WeeklyVerdicts.weekStartISO(today: today)
+        let relevant = WeeklyVerdictInput(
+            records: WeeklyVerdicts.relevant(records: verdicts.records, weekStartISO: weekStart),
+            todayTruth: verdicts.todayTruth)
+        let newKey = LogKey(history: history, records: relevant.records, todayTruth: relevant.todayTruth,
+                            weekStartISO: weekStart, dayISO: LiveEvaluationPolicy.todayISO(now: today))
+        if newKey == logKey { return cached }
+        cached = build(history, relevant, today)
+        logKey = newKey
         buildCount += 1
         return cached
     }

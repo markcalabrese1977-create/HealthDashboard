@@ -54,45 +54,19 @@ final class WeeklySummaryTests: XCTestCase {
         }
     }
 
-    // MARK: Verdict-log isolation
+    // MARK: Verdict input
     //
-    // These tests seed the shared verdict log (the badge is evaluate-driven, see below). Clear it before
-    // AND after every test so nothing leaks into other test classes or into the next test.
+    // The badge comes from the verdict log (past days) and the live result (today); the engine does not
+    // run. A green log for every day before `today` plus a green live truth is the strong week the old
+    // engine-based fixtures produced (every raw-green day displayed green).
 
-    private func clearVerdictLog() {
-        UserDefaults(suiteName: SharedStore.appGroupID)?.removeObject(forKey: SharedStore.verdictLogKey)
-    }
-
-    override func setUp() {
-        super.setUp()
-        clearVerdictLog()
-    }
-
-    override func tearDown() {
-        clearVerdictLog()
-        super.tearDown()
-    }
-
-    // MARK: Verdict-log seeding
-    //
-    // build() runs ReadinessEngine.evaluate per day of this week for the badge. The engine's
-    // hysteresis gate reads the verdict log's record for WALL-CLOCK yesterday, so the badge is only
-    // deterministic if that record is pinned. These tests clear the log and seed a green record.
-    // (build's evaluate calls are persistence-suppressed, so they never write the log.)
-
-    private func wallClockYesterdayISO() -> String {
-        let y = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
-        return Self.iso(y)
-    }
-
-    /// Seeds a green record for wall-clock yesterday, computed at RUNTIME from `Date()` (never a
-    /// hard-coded date), because the gate looks up yesterday relative to the moment the test runs.
-    private func seedGreenYesterday() {
-        clearVerdictLog()
-        SharedStore.appendVerdictLog(
-            DailyVerdictRecord(dateISO: wallClockYesterdayISO(), rawTotal: 4, rawRecovery: 4,
-                               rawTruth: .green, rawRecoveryTruth: .green)
-        )
+    static func greenVerdicts(through today: Date) -> WeeklyVerdictInput {
+        let records = (1...8).map { back -> DailyVerdictRecord in
+            let day = Calendar.current.date(byAdding: .day, value: -back, to: today)!
+            return DailyVerdictRecord(dateISO: iso(day), rawTotal: 4, rawRecovery: 4,
+                                      rawTruth: .green, rawRecoveryTruth: .green)
+        }
+        return WeeklyVerdictInput(records: records, todayTruth: .green)
     }
 
     // MARK: Characterization: pins build()'s CURRENT outputs for a fixed Wednesday (2026-10-14).
@@ -108,9 +82,9 @@ final class WeeklySummaryTests: XCTestCase {
     private let accuracy = 1e-9
 
     private func wednesdaySummary() throws -> WeeklySummary {
-        seedGreenYesterday()
-        return try XCTUnwrap(WeeklySummary.build(
-            history: Self.fixture(endingOn: Self.wednesday), manual: .default, today: Self.wednesday))
+        try XCTUnwrap(WeeklySummary.build(
+            history: Self.fixture(endingOn: Self.wednesday),
+            verdicts: Self.greenVerdicts(through: Self.wednesday), today: Self.wednesday))
     }
 
     func testWindowMembershipOnAWednesday() throws {
@@ -160,33 +134,32 @@ final class WeeklySummaryTests: XCTestCase {
         )
     }
 
-    // The badge is evaluate-driven, so it is only pinnable with the verdict log pinned (see the seeding
-    // note above). With wall-clock yesterday's record green, every raw-green day displays green.
-    func testBadgeWithSeededGreenYesterdayIsStrongWeek() throws {
+    // Every day green in the log (and live today green): a strong week, all three days counted.
+    func testBadgeWithAGreenLogIsStrongWeek() throws {
         let s = try wednesdaySummary()
         XCTAssertEqual(try XCTUnwrap(s.avgReadinessScore), 2.0, accuracy: accuracy)
         XCTAssertEqual(s.readinessColor, .green)
+        XCTAssertEqual(s.scoredDays, 3)
+        XCTAssertEqual(s.elapsedDays, 3)
+        XCTAssertNil(s.scoredDaysNote, "all elapsed days scored: no note")
     }
 
-    // CHARACTERIZATION OF CURRENT BEHAVIOR. NOT DESIRED BEHAVIOR.
-    // The hysteresis gate reads the verdict-log record for WALL-CLOCK yesterday for every day in the
-    // weekly loop (not the day before each evaluated day). So when that record is missing, every
-    // raw-green day is held at yellow and the badge reads "Mixed week" (average score 1.0) regardless
-    // of how good the week was. This test pins that quirk so a deliberate change to it shows up as a
-    // test change; it does not endorse it.
-    func testCharacterization_emptyLogHoldsRawGreenDaysAtYellow_notDesiredBehavior() throws {
-        clearVerdictLog()
+    // Replaces the old characterization of the wall-clock-yesterday quirk (an empty log held every raw
+    // green day at yellow). The log-based build has no such quirk: with an empty log only today, from
+    // the live result, is scored; the earlier days are dropped, not held.
+    func testEmptyLogScoresOnlyTodayFromTheLiveResult() throws {
         let s = try XCTUnwrap(WeeklySummary.build(
-            history: Self.fixture(endingOn: Self.wednesday), manual: .default, today: Self.wednesday))
-        XCTAssertEqual(try XCTUnwrap(s.avgReadinessScore), 1.0, accuracy: accuracy)
-        XCTAssertEqual(s.readinessColor, .yellow)
+            history: Self.fixture(endingOn: Self.wednesday),
+            verdicts: WeeklyVerdictInput(records: [], todayTruth: .green), today: Self.wednesday))
+        XCTAssertEqual(try XCTUnwrap(s.avgReadinessScore), 2.0, accuracy: accuracy)
+        XCTAssertEqual(s.scoredDays, 1)
+        XCTAssertEqual(s.scoredDaysNote, "1 of 3 days")
     }
 
     func testSundayWindowAveragesBadgeAndNarrative() throws {
-        seedGreenYesterday()
         let sunday = Self.date(2026, 10, 18)
         let s = try XCTUnwrap(WeeklySummary.build(
-            history: Self.fixture(endingOn: sunday), manual: .default, today: sunday))
+            history: Self.fixture(endingOn: sunday), verdicts: Self.greenVerdicts(through: sunday), today: sunday))
 
         XCTAssertEqual(s.thisWeek.map { $0.dayISO },
                        ["2026-10-12", "2026-10-13", "2026-10-14", "2026-10-15",
@@ -217,19 +190,19 @@ final class WeeklySummaryTests: XCTestCase {
 
     func testBuildReturnsNilWhenFewerThanSevenPoints() {
         let six = Self.fixture(endingOn: Self.wednesday, count: 6)
-        XCTAssertNil(WeeklySummary.build(history: six, manual: .default, today: Self.wednesday))
+        XCTAssertNil(WeeklySummary.build(history: six, verdicts: Self.greenVerdicts(through: Self.wednesday), today: Self.wednesday))
     }
 
     func testBuildReturnsSummaryAtExactlySevenPoints() {
         let seven = Self.fixture(endingOn: Self.wednesday, count: 7)
-        XCTAssertNotNil(WeeklySummary.build(history: seven, manual: .default, today: Self.wednesday))
+        XCTAssertNotNil(WeeklySummary.build(history: seven, verdicts: Self.greenVerdicts(through: Self.wednesday), today: Self.wednesday))
     }
 
     // History that ends the previous Sunday has no point on or after this Monday: the card is hidden.
     func testBuildReturnsNilWhenThisWeekIsEmpty() {
         let previousSunday = Self.date(2026, 10, 11)
         let h = Self.fixture(endingOn: previousSunday)
-        XCTAssertNil(WeeklySummary.build(history: h, manual: .default, today: Self.wednesday))
+        XCTAssertNil(WeeklySummary.build(history: h, verdicts: Self.greenVerdicts(through: Self.wednesday), today: Self.wednesday))
     }
 
     // MARK: Load comparison (commit 2)
@@ -425,10 +398,9 @@ final class WeeklySummaryTests: XCTestCase {
     }
 
     func testBuildLeavesLoadComparisonNilOnMonday() throws {
-        seedGreenYesterday()
         let monday = Self.date(2026, 10, 12)
         let s = try XCTUnwrap(WeeklySummary.build(
-            history: Self.fixture(endingOn: monday), manual: .default, today: monday))
+            history: Self.fixture(endingOn: monday), verdicts: Self.greenVerdicts(through: monday), today: monday))
         XCTAssertNil(s.loadComparison)
         XCTAssertEqual(s.thisWeek.count, 1, "Monday: one (partial) day this week; the card still shows")
     }
