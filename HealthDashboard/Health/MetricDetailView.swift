@@ -118,11 +118,9 @@ enum HealthMetric: String, Identifiable {
         switch self {
         case .rhr:      return "\(Int(v.rounded())) bpm"
         case .hrv:      return "\(Int(v.rounded())) ms"
-        case .sleep:
-            let h = Int(v)
-            let m = Int((v - Double(h)) * 60)
-            return "\(h)h \(m)m"
-        case .wristTemp: return String(format: "%+.1f °C", v)
+        case .sleep:     return SignedFormat.duration(v)
+        // Absolute skin temperature (the stored series is °C, not a deviation): never signed.
+        case .wristTemp: return String(format: "%.2f °C", v)
         case .respRate: return String(format: "%.1f br/min", v)
         case .sleepEff:         return "\(Int(v.rounded()))"
         case .sleepEfficiency:  return "\(Int((v * 100).rounded()))%"
@@ -130,6 +128,44 @@ enum HealthMetric: String, Identifiable {
         case .trainingLoad:  return "\(Int(v.rounded()))"
         case .strengthLoad:  return v >= 1000 ? String(format: "%.1fK", v / 1000) : "\(Int(v.rounded()))"
         }
+    }
+}
+
+// MARK: - Detail text (pure, so the strings are testable without a view)
+
+enum MetricDetailText {
+
+    /// The hero's delta line for every metric except the engine-sourced efficiency and wrist-temp heroes.
+    static func deltaLine(metric: HealthMetric, delta d: Double) -> String {
+        switch metric {
+        case .sleep:
+            return "\(SignedFormat.durationDelta(d)) vs baseline"
+        case .sleepEff:
+            return "\(SignedFormat.number(d, decimals: 0)) vs baseline"
+        case .sleepEfficiency:
+            return "\(SignedFormat.number(d * 100, decimals: 0)) pp vs norm"
+        case .trainingLoad:
+            return "\(SignedFormat.number(d, decimals: 0)) pts vs baseline"
+        case .strengthLoad:
+            return "\(SignedFormat.number(d / 1000, decimals: 1))K vs baseline"
+        default:
+            return "\(SignedFormat.number(d, decimals: 1)) \(metric.unit) vs baseline"
+        }
+    }
+
+    /// Engine-sourced efficiency delta (0–1 scale in, percentage points out).
+    static func efficiencyDeltaLine(delta: Double, base: Double) -> String {
+        "\(SignedFormat.number(delta * 100, decimals: 0)) pp vs \(Int((base * 100).rounded()))% norm"
+    }
+
+    /// Wrist-temp hero: headline is the engine deviation, subline the absolute reading vs baseline.
+    /// `current` is the engine's own absolute reading (`history.last`); baseline = current − delta.
+    static func wristTempHero(tempDelta: Double?, current: Double?) -> (headline: String, subline: String)? {
+        guard let d = tempDelta, let cur = current else { return nil }
+        return (
+            headline: "\(SignedFormat.number(d, decimals: 1)) °C",
+            subline: String(format: "%.2f °C vs %.2f °C baseline", cur, cur - d)
+        )
     }
 }
 
@@ -169,6 +205,10 @@ struct MetricDetailView: View {
 
     private var deltaColor: Color {
         guard let d = delta else { return .secondary }
+        return color(for: d)
+    }
+
+    private func color(for d: Double) -> Color {
         let favorable = metric.higherIsBetter ? d >= 0 : d <= 0
         return abs(d) < 0.3 ? .secondary : favorable ? .green : .orange
     }
@@ -219,6 +259,19 @@ struct MetricDetailView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.top, 4)
+                } else if metric == .sleepEff {
+                    // No attached result yet (first launch after an update, or the stored one is for
+                    // another day): same identity as the tile, from the night's persisted composite.
+                    let model = SleepQualityTileModel.make(sleepQuality: readiness.sleepQuality,
+                                                           lastPoint: history.last)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.value)
+                            .font(.system(size: 48, weight: .bold, design: .rounded))
+                        Text("\(model.subtitle) · composite / 100")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 4)
                 } else if metric == .sleepEfficiency {
                     // Efficiency hero: values sourced from the engine (same computation the
                     // detractor fired on) — not re-derived from history so the tile's norm
@@ -228,8 +281,7 @@ struct MetricDetailView: View {
                             Text("\(Int((cur * 100).rounded()))%")
                                 .font(.system(size: 48, weight: .bold, design: .rounded))
                             if let base = readiness.effBase, let delta = readiness.effDelta {
-                                let sign = delta >= 0 ? "+" : ""
-                                Text("\(sign)\(String(format: "%.0f", delta * 100)) pp vs \(Int((base * 100).rounded()))% norm")
+                                Text(MetricDetailText.efficiencyDeltaLine(delta: delta, base: base))
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(delta >= -0.04 ? Color.secondary : Color.orange)
                             } else if let base = readiness.effBase {
@@ -249,30 +301,31 @@ struct MetricDetailView: View {
                     .padding(.top, 4)
                 } else {
                 VStack(alignment: .leading, spacing: 4) {
-                    if let t = todayValue {
+                    if metric == .wristTemp {
+                        // The stored series is absolute °C. The hero is the engine's deviation
+                        // from the 28-day baseline (same number as the dashboard tile), with the
+                        // absolute reading and baseline as the subline.
+                        if let hero = MetricDetailText.wristTempHero(tempDelta: readiness.tempDelta,
+                                                                     current: history.last?.wristTempDeltaC) {
+                            Text(hero.headline)
+                                .font(.system(size: 48, weight: .bold, design: .rounded))
+                            Text(hero.subline)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(color(for: readiness.tempDelta ?? 0))
+                        } else {
+                            Text("--")
+                                .font(.system(size: 48, weight: .bold, design: .rounded))
+                                .foregroundStyle(.secondary)
+                            Text("No temperature reading for today")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let t = todayValue {
                         Text(metric.formatValue(t))
                             .font(.system(size: 48, weight: .bold, design: .rounded))
 
                         if let d = delta {
-                            let sign = d >= 0 ? "+" : ""
-                            let dStr: String = {
-                                switch metric {
-                                case .sleep:
-                                    let h = Int(abs(d))
-                                    let m = Int((abs(d) - Double(h)) * 60)
-                                    return "\(sign)\(h)h \(m)m vs baseline"
-                                case .sleepEff:
-                                    return "\(sign)\(String(format: "%.0f", d)) vs baseline"
-                                case .sleepEfficiency:
-                                    return "\(sign)\(String(format: "%.0f", d * 100)) pp vs norm"
-                                case .trainingLoad:
-                                    return "\(sign)\(Int(abs(d).rounded())) pts vs baseline"
-                                case .strengthLoad:
-                                    return "\(sign)\(String(format: "%.1f", abs(d) / 1000))K vs baseline"
-                                default:
-                                    return "\(sign)\(String(format: "%.1f", d)) \(metric.unit) vs baseline"
-                                }
-                            }()
+                            let dStr = MetricDetailText.deltaLine(metric: metric, delta: d)
                             Text(dStr)
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(deltaColor)
