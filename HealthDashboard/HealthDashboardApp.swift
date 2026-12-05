@@ -21,6 +21,9 @@ struct HealthDashboardApp: App {
     init() {
         setupHealthKitBackgroundDelivery()
         _ = WatchSessionManager.shared   // activate WCSession early so it's ready by the first backfill
+        #if DEBUG
+        Task { await HealthKitManager.shared.logAuthorizationStatusOnce() }
+        #endif
     }
 
     var body: some Scene {
@@ -31,6 +34,8 @@ struct HealthDashboardApp: App {
     }
 
     private func setupHealthKitBackgroundDelivery() {
+        // As an XCTest host the app must not start its own HealthKit observers (see AppEnvironment).
+        guard !AppEnvironment.isRunningTests else { return }
         guard HKHealthStore.isHealthDataAvailable() else { return }
 
         let quantityTypes: [HKQuantityTypeIdentifier] = [
@@ -56,117 +61,91 @@ struct HealthDashboardApp: App {
             }
 
             let query = HKObserverQuery(sampleType: type, predicate: nil) { _, completionHandler, error in
+                // The completion handler is called exactly once on EVERY path (error, early exit, normal
+                // finish): after the work, or after ObserverTuning.completionTimeoutSeconds, whichever
+                // comes first. HealthKit may stop delivering if it is never called.
+                let gate = ObserverCompletionGate(completion: completionHandler)
                 guard error == nil else {
-                    completionHandler()
+                    gate.complete(.error)
                     return
                 }
-
-                // ✅ Call completionHandler immediately — iOS requires this within ~10 seconds
-                // or it will permanently stop background delivery for this type.
-                // The actual fetch work happens independently in a detached task.
-                completionHandler()
+                gate.armTimeout(seconds: ObserverTuning.completionTimeoutSeconds)
 
                 Task.detached(priority: .utility) {
+                    defer { gate.complete(.work) }
+
+                    // Preflight: locked device, or a permission prompt that the background cannot show.
+                    // The observer never calls requestAuthorization(); it only reads the request status.
+                    let startState = await AppStateSnapshot.current()
+                    // Marker first (before any HealthKit work): a run killed before it logs shows up in the dump.
+                    let markerID = RunMarkers.begin(source: RefreshSource.observer.rawValue, state: startState)
+                    defer { RunMarkers.finish(markerID) }
+                    let requestStatus = try? await HealthKitManager.shared.authorizationRequestStatus()
                     #if DEBUG
                     // Duration of the observer-path fetch, logged like the UI path (no timeout here).
                     let clock = ContinuousClock()
                     let started = clock.now
                     var joined = false
-                    func logDuration(_ outcome: String) async {
+                    func logDuration(_ outcome: String, scope: String? = nil) async {
+                        let endState = await AppStateSnapshot.current()
                         await RefreshDurationLog.record(RefreshDurationEntry(
                             date: Date(),
                             ms: RefreshDurationLog.milliseconds(started.duration(to: clock.now)),
-                            outcome: outcome, source: RefreshSource.observer.rawValue, joined: joined))
+                            outcome: outcome, source: RefreshSource.observer.rawValue, joined: joined,
+                            appStateStart: startState.appState, appStateEnd: endState.appState,
+                            protectedDataAtStart: startState.protectedDataAvailable,
+                            protectedDataAtEnd: endState.protectedDataAvailable,
+                            scope: scope))
                     }
                     #endif
-                    do {
-                        try await HealthKitManager.shared.requestAuthorization()
-                        let points: [DailyHealthPoint]
+                    switch ObserverPreflight.decide(protectedDataAvailable: startState.protectedDataAvailable,
+                                                    requestStatus: requestStatus) {
+                    case .proceed:
+                        break
+                    case .protectedDataUnavailable:
                         #if DEBUG
-                        do {
-                            points = try await HealthKitManager.shared.fetchLast28Days(didJoinExisting: { joined = $0 })
-                            await logDuration("success")
-                        } catch {
-                            await logDuration("error")
-                            throw error
-                        }
-                        #else
-                        points = try await HealthKitManager.shared.fetchLast28Days()
+                        await logDuration(RefreshDurationLog.protectedDataUnavailableOutcome)
                         #endif
+                        gate.complete(.earlyExit)
+                        return
+                    case .authorizationNeeded:
+                        #if DEBUG
+                        print("🔐 Background delivery skipped: authorization request status=\(String(describing: requestStatus))")
+                        await logDuration(ObserverPreflight.authorizationNeededOutcome)
+                        #endif
+                        gate.complete(.earlyExit)
+                        return
+                    }
 
-                        guard let last = points.last else { return }
+                    // Background only: a delivery while the app is on screen takes the full fetch.
+                    let background = startState.appState == "background"
 
-                        var snap = await SharedStore.load()
-                        let cal = Calendar.current
-                        let snapIsToday = cal.isDateInToday(snap.updatedAt)
-                        let fetchedHRV = last.hrvMS.map { Int($0.rounded()) }
-                        let hrvMismatch = fetchedHRV != nil && fetchedHRV != snap.hrv
-
-                        // On a new day, zero load values before writing fresh ones
-                                                if !snapIsToday {
-                                                    snap.stepsToday = 0
-                                                    snap.activeEnergyTodayKcal = 0
-                                                    snap.exerciseMinutesToday = 0
-                                                    snap.standHoursToday = 0
-                                                    snap.workoutCountToday = 0
-                                                }
-
-                                                // RHR is always live
-                                                if let rhr = last.restingHR { snap.restingHR = Int(rhr.rounded()) }
-
-                        // HRV: lock once written today, allow correction if value changed
-                        if !snapIsToday || hrvMismatch {
-                            if let hrv = last.hrvMS { snap.hrv = Int(hrv.rounded()) }
-                        }
-
-                        // Sleep: always write on a new day — independent of HRV
-                        let fetchedSleep = last.sleepHours
-                        let sleepMismatch: Bool = {
-                            guard let fetched = fetchedSleep else { return false }
-                            return abs(fetched - snap.sleepHours) > (5.0 / 60.0)
-                        }()
-                        if !snapIsToday || sleepMismatch {
-                            if let sleep = last.sleepHours { snap.sleepHours = sleep }
-                            if let inBed = last.sleepInBedHours { snap.sleepInBedHours = inBed }
-                        }
-
-                        if let steps = last.steps { snap.stepsToday = Int(steps.rounded()) }
-                        if let kcal = last.activeEnergyKcal { snap.activeEnergyTodayKcal = Int(kcal.rounded()) }
-                        if let ex = last.exerciseMinutes { snap.exerciseMinutesToday = Int(ex.rounded()) }
-                        if let st = last.standHours { snap.standHoursToday = st }
-                        if let wc = last.workoutCount { snap.workoutCountToday = Int(wc.rounded()) }
-                        snap.updatedAt = Date()
-
-                        await SharedStore.save(snap)
-                        await SharedStore.saveHistory(points)
-
-                        // This path has no @State readiness to reuse (headless background
-                        // delivery, no ContentView on screen) — evaluate here so the widget
-                        // projection stays current even when the app is never foregrounded.
-                        // Safe to run from the main app process (this is a Task.detached off
-                        // the app's own HKObserverQuery, not an extension) — see the
-                        // main-app-only guard on appendVerdictLog.
-                        let manual = await SharedStore.loadManual()
-                        let evaluated = ReadinessEngine.evaluate(history: points, manual: manual)
-                        await SharedStore.saveWidgetProjection(
-                            WidgetProjection(
-                                truth: evaluated.truth,
-                                flagCount: evaluated.flags.count,
-                                rhr: snap.restingHR,
-                                hrv: snap.hrv,
-                                sleepHours: snap.sleepHours,
-                                rhrSeries: points.suffix(28).map { $0.restingHR },
-                                hrvSeries: points.suffix(28).map { $0.hrvMS },
-                                sleepSeries: points.suffix(28).map { $0.sleepHours },
-                                updatedAt: snap.updatedAt
-                            )
-                        )
-
-                        WidgetCenter.shared.reloadTimelines(ofKind: "HealthDashboardWidget")
-
+                    // Hold a background task assertion around the fetch and the saves.
+                    let backgroundID = await BackgroundWork.shared.begin(name: "observer-fetch") {
+                        HealthKitManager.shared.abandonInFlightLast28DaysFetch()
+                    }
+                    do {
+                        #if DEBUG
+                        let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration(didJoinExisting: { joined = $0 }, background: background)
+                        await logDuration("success", scope: HealthKitManager.shared.lastStartedScope?.label)
+                        #else
+                        let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration(background: background)
+                        #endif
+                        // Headless (no ContentView on screen): the shared pipeline saves, evaluates and
+                        // refreshes the widget. A joiner of a fetch another caller already ingested
+                        // gets that result back and runs nothing.
+                        await RefreshPipeline.shared.ingest(points: fetched.points,
+                                                            generation: fetched.generation, source: .observer)
                     } catch {
+                        #if DEBUG
+                        // Expiry drops the fetch (its queries are stopped), so it surfaces here as a cancellation.
+                        let expired = error is CancellationError || (error as? HealthKitManager.FetchError) == .abandoned
+                        let discarded = (error as? HealthKitManager.FetchError) == .supersededByFullFetch
+                        await logDuration(discarded ? "discarded" : (expired ? "expired" : "error"), scope: HealthKitManager.shared.lastStartedScope?.label)
+                        #endif
                         print("⚠️ Background HealthKit fetch failed: \(error)")
                     }
+                    await BackgroundWork.shared.end(backgroundID)
                 }
             }
 

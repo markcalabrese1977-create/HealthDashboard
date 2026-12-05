@@ -18,17 +18,21 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
         }
     }
 
-    func send(_ payload: WatchPayload) {
-        guard WCSession.default.isPaired && WCSession.default.isWatchAppInstalled else { return }
-        guard WCSession.default.activationState == .activated else { return }
+    /// Returns whether the payload was handed to WatchConnectivity.
+    @discardableResult
+    func send(_ payload: WatchPayload) -> Bool {
+        guard WCSession.default.isPaired && WCSession.default.isWatchAppInstalled else { return false }
+        guard WCSession.default.activationState == .activated else { return false }
         do {
             let data = try JSONEncoder().encode(payload)
             try WCSession.default.updateApplicationContext(["payload": data])
             #if DEBUG
             print("⌚ WatchSessionManager: sent payload updatedAt=\(payload.updatedAt)")
             #endif
+            return true
         } catch {
             print("⌚ WatchSessionManager: send failed \(error)")
+            return false
         }
     }
 
