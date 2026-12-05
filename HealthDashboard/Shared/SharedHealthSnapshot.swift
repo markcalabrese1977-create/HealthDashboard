@@ -1147,6 +1147,10 @@ enum SharedStore {
         if let data = try? JSONEncoder().encode(log_) {
             d.set(data, forKey: verdictLogKey)
             log("📤 save(verdictLog) -> count=\(log_.count) today=\(record.dateISO) rawTruth=\(record.rawTruth.rawValue) rawTotal=\(record.rawTotal)")
+            #if DEBUG
+            // The log above keeps only the LAST write per day; this keeps every write (observability only).
+            recordVerdictWrite(record)
+            #endif
             // Shadow verdict (observability only). Inherits the guards above: main app only, and
             // nothing when persistence is suppressed. Never reads or alters the live record.
             recordShadowVerdict(for: record, verdictLog: log_)
@@ -1590,3 +1594,133 @@ extension SharedStore {
         return lines
     }
 }
+
+#if DEBUG
+// MARK: - Verdict write history (DEBUG only)
+//
+// The verdict log upserts by day, so an earlier write (a green at 6:49 AM) is gone once a later one
+// replaces it. This keeps one line per write, newest last, capped at 200. Write-only observability:
+// nothing reads it back into a verdict, and the engine is untouched (the hook is in appendVerdictLog).
+
+struct VerdictWriteEntry: Codable, Equatable {
+    let date: Date
+    let dateISO: String
+    let rawTruth: String
+    let rawRecoveryTruth: String
+    let flags: [String]
+    let recovery: Int?
+    let total: Int
+    /// Stored manual pain for today (0 when none, or expired).
+    let pain: Int
+    /// The `sick` the evaluation ran with (the record's own flag).
+    let sick: Bool
+}
+
+enum VerdictWriteHistory {
+    static let cap = 200
+
+    /// Pure: appends and keeps the newest `cap`.
+    static func appended(_ existing: [VerdictWriteEntry], _ entry: VerdictWriteEntry, cap: Int = cap) -> [VerdictWriteEntry] {
+        let all = existing + [entry]
+        return all.count > cap ? Array(all.suffix(cap)) : all
+    }
+
+    /// True when `new` carries the same verdict content as `last` (time ignored).
+    static func sameContent(_ last: VerdictWriteEntry, _ new: VerdictWriteEntry) -> Bool {
+        last.dateISO == new.dateISO && last.rawTruth == new.rawTruth
+            && last.rawRecoveryTruth == new.rawRecoveryTruth && last.flags == new.flags
+            && last.recovery == new.recovery && last.total == new.total
+            && last.pain == new.pain && last.sick == new.sick
+    }
+
+    /// Appends only when the entry differs from the last history entry FOR THE SAME DATE; otherwise unchanged.
+    static func appendingIfChanged(_ existing: [VerdictWriteEntry], _ entry: VerdictWriteEntry, cap: Int = cap) -> [VerdictWriteEntry] {
+        if let last = existing.last(where: { $0.dateISO == entry.dateISO }), sameContent(last, entry) { return existing }
+        return appended(existing, entry, cap: cap)
+    }
+
+    /// Entries for the newest `count` distinct dates (all of that date's entries), order preserved.
+    static func lastDates(_ entries: [VerdictWriteEntry], count: Int) -> [VerdictWriteEntry] {
+        let keep = Set(Set(entries.map(\.dateISO)).sorted().suffix(count))
+        return entries.filter { keep.contains($0.dateISO) }
+    }
+
+    static func entry(for record: DailyVerdictRecord, pain: Int, at date: Date) -> VerdictWriteEntry {
+        var flags: [String] = []
+        if record.hrvDown10    { flags.append("hrvDown10") }
+        if record.hrvDownTrend { flags.append("hrvDownTrend") }
+        if record.hrvConcern   { flags.append("hrvConcern") }
+        if record.rhrUp4       { flags.append("rhrUp4") }
+        if record.sleepShort1  { flags.append("sleepShort1") }
+        if record.tempUp03     { flags.append("tempUp03") }
+        if record.rrUp10       { flags.append("rrUp10") }
+        if record.sleepEffLow  { flags.append("sleepEffLow") }
+        if record.sick         { flags.append("sick") }
+        return VerdictWriteEntry(
+            date: date, dateISO: record.dateISO,
+            rawTruth: record.rawTruth.rawValue, rawRecoveryTruth: record.rawRecoveryTruth.rawValue,
+            flags: flags, recovery: record.rawRecovery, total: record.rawTotal,
+            pain: pain, sick: record.sick)
+    }
+
+    /// `2026-12-04 06:49:12 EST | 2026-12-04 | raw=green recoveryTruth=green | recovery=-1 total=-1 | [—] | manual pain=0 sick=false`
+    static func line(_ e: VerdictWriteEntry, timeZone: TimeZone = .current) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
+        return "  \(f.string(from: e.date)) | \(e.dateISO) | raw=\(e.rawTruth) recoveryTruth=\(e.rawRecoveryTruth)"
+            + " | recovery=\(e.recovery.map(String.init) ?? "nil") total=\(e.total)"
+            + " | [\(e.flags.isEmpty ? "—" : e.flags.joined(separator: ","))]"
+            + " | manual pain=\(e.pain) sick=\(e.sick)"
+    }
+}
+
+extension SharedStore {
+    static let verdictWriteHistoryKey = "health.readiness.verdictWriteHistory.v1"
+
+    static func loadVerdictWriteHistory() -> [VerdictWriteEntry] {
+        guard let d = defaults(), let data = d.data(forKey: verdictWriteHistoryKey),
+              let decoded = try? JSONDecoder().decode([VerdictWriteEntry].self, from: data) else { return [] }
+        return decoded
+    }
+
+    /// Pain as stored for today, read without side effects (loadManual removes an expired value; this must not).
+    private static func storedPainForToday(now: Date) -> Int {
+        guard let d = defaults(), let data = d.data(forKey: manualKey),
+              let m = try? JSONDecoder().decode(ManualReadinessInputs.self, from: data),
+              m.enteredDateISO == verdictDayFormatter.string(from: now) else { return 0 }
+        return m.painLevel
+    }
+
+    /// Called by appendVerdictLog after a write that was actually stored.
+    static func recordVerdictWrite(_ record: DailyVerdictRecord, now: Date = Date()) {
+        guard let d = defaults() else { return }
+        let e = VerdictWriteHistory.entry(for: record, pain: storedPainForToday(now: now), at: now)
+        let existing = loadVerdictWriteHistory()
+        let updated = VerdictWriteHistory.appendingIfChanged(existing, e)
+        guard updated != existing else { return }
+        if let data = try? JSONEncoder().encode(updated) { d.set(data, forKey: verdictWriteHistoryKey) }
+    }
+
+    /// Dump: the writes for the last 3 dates only, oldest first. Read-only; returns the lines for tests.
+    @discardableResult
+    static func dumpVerdictWriteHistory(dates: Int = 3) -> [String] {
+        printWriteHistory(VerdictWriteHistory.lastDates(loadVerdictWriteHistory(), count: dates),
+                          header: "last \(dates) date(s)")
+    }
+
+    /// Everything stored (up to the cap), oldest first. Not called by the dump; call it by hand when needed.
+    @discardableResult
+    static func dumpAllVerdictWriteHistory() -> [String] {
+        printWriteHistory(loadVerdictWriteHistory(), header: "all")
+    }
+
+    private static func printWriteHistory(_ entries: [VerdictWriteEntry], header: String) -> [String] {
+        let lines = entries.map { VerdictWriteHistory.line($0) }
+        log("✍️ VERDICT WRITE HISTORY (\(header)) — \(entries.count) write(s), newest last (cap \(VerdictWriteHistory.cap))")
+        for l in lines { log(l) }
+        return lines
+    }
+}
+#endif
