@@ -82,13 +82,6 @@ struct ContentView: View {
 
     private var latestRespRate: Double? { latestNonNil(\.respiratoryRate) }
 
-        private var latestSleepEff: Double? {
-            guard let asleep = history.last?.sleepHours,
-                  let inBed = history.last?.sleepInBedHours,
-                  inBed > 0 else { return nil }
-            return asleep / inBed
-        }
-
     private var recoverySparklines: (rhr: [Double], hrv: [Double], sleep: [Double], temp: [Double], rr: [Double], eff: [Double]) {
             let pts = Array(history.suffix(7))
             return (
@@ -97,10 +90,7 @@ struct ContentView: View {
                 sleep: pts.compactMap { $0.sleepHours },
                 temp:  pts.compactMap { $0.wristTempDeltaC },
                 rr:    pts.compactMap { $0.respiratoryRate },
-                            eff:   pts.compactMap {
-                                guard let a = $0.sleepHours, let b = $0.sleepInBedHours, b > 0 else { return nil }
-                                return a / b
-                            }
+                            eff:   EfficiencySeries.perNight(pts).compactMap { $0 }
                         )
                     }
     private var latestSpO2: Double? { latestNonNil(\.spo2Pct) }

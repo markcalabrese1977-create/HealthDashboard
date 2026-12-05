@@ -65,15 +65,7 @@ struct WeeklySummary {
             return vals.reduce(0, +) / Double(vals.count)
         }
 
-        func effAvg(_ pts: [DailyHealthPoint]) -> Double? {
-            let vals: [Double] = pts.compactMap { pt in
-                guard let a = pt.sleepHours, let b = pt.sleepInBedHours,
-                      b > 0, b >= a + 0.08 else { return nil }
-                return (a / b) * 100
-            }
-            guard !vals.isEmpty else { return nil }
-            return vals.reduce(0, +) / Double(vals.count)
-        }
+        func effAvg(_ pts: [DailyHealthPoint]) -> Double? { EfficiencySeries.averagePercent(pts) }
 
         let metrics: [MetricWeek] = [
             MetricWeek(

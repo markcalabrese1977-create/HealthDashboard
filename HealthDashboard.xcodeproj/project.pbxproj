@@ -140,6 +140,7 @@
 				Shared/BodyMeasurementsUI.swift,
 				Shared/DashboardCard.swift,
 				Shared/DXAUI.swift,
+				Shared/EfficiencySeries.swift,
 				Shared/ReadinessPresentation.swift,
 				Shared/SharedHealthSnapshot.swift,
 				Shared/SignedFormat.swift,

@@ -290,7 +290,7 @@ struct MetricDetailView: View {
                                     .foregroundStyle(.secondary)
                             }
                         } else {
-                            Text("--")
+                            Text("—")
                                 .font(.system(size: 48, weight: .bold, design: .rounded))
                                 .foregroundStyle(.secondary)
                             Text("Efficiency unavailable last night")
