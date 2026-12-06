@@ -1271,6 +1271,29 @@ enum SharedStore {
         return decoded
     }
 
+    /// One dump line for a verdict-log record. Pure: formatting only, no stored state touched.
+    static func verdictLogLine(_ e: DailyVerdictRecord) -> String {
+        var flags: [String] = []
+        if e.hrvDown10    { flags.append("hrvDown10") }
+        if e.hrvDownTrend { flags.append("hrvDownTrend") }
+        if e.hrvConcern   { flags.append("hrvConcern") }
+        if e.rhrUp4       { flags.append("rhrUp4") }
+        if e.sleepShort1  { flags.append("sleepShort1") }
+        if e.tempUp03     { flags.append("tempUp03") }
+        if e.rrUp10       { flags.append("rrUp10") }
+        if e.sleepEffLow  { flags.append("sleepEffLow") }
+        if e.sick         { flags.append("sick") }
+        let flagStr   = flags.isEmpty ? "—" : flags.joined(separator: ",")
+        let recovStr  = e.rawRecovery.map { String($0) } ?? "nil"
+        let scoresStr: String
+        if let sc = e.signalScores {
+            scoresStr = "scores hrv=\(sc.hrv) rhr=\(sc.rhr) sleep=\(sc.sleep) eff=\(sc.sleepEff) temp=\(sc.temp) spo2=\(sc.spo2) rr=\(sc.rr) pain=\(sc.pain) sick=\(sc.sick) conv=\(sc.convergenceBonus) load=\(sc.loadMod)"
+        } else {
+            scoresStr = "scores n/a"
+        }
+        return "  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)] | \(scoresStr)"
+    }
+
     /// Prints a human-readable summary of the persisted verdict log to the console.
     /// Read-only: calls only loadVerdictLog(), touches no stored state.
     static func dumpVerdictLog() {
@@ -1280,19 +1303,7 @@ enum SharedStore {
         log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         log("📋 VERDICT LOG — count=\(entries.count) range=\(first)…\(last)")
         for e in entries {
-            var flags: [String] = []
-            if e.hrvDown10    { flags.append("hrvDown10") }
-            if e.hrvDownTrend { flags.append("hrvDownTrend") }
-            if e.hrvConcern   { flags.append("hrvConcern") }
-            if e.rhrUp4       { flags.append("rhrUp4") }
-            if e.sleepShort1  { flags.append("sleepShort1") }
-            if e.tempUp03     { flags.append("tempUp03") }
-            if e.rrUp10       { flags.append("rrUp10") }
-            if e.sleepEffLow  { flags.append("sleepEffLow") }
-            if e.sick         { flags.append("sick") }
-            let flagStr   = flags.isEmpty ? "—" : flags.joined(separator: ",")
-            let recovStr  = e.rawRecovery.map { String($0) } ?? "nil"
-            log("  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)]")
+            log(verdictLogLine(e))
         }
         log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     }
