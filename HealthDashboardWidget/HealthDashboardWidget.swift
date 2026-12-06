@@ -18,7 +18,8 @@ struct Provider: TimelineProvider {
         // One entry for now and one at the next local midnight. Both carry the same projection; the
         // midnight entry renders stale because freshness is judged against the entry's own date. It only
         // shows if no reload happens first, which is exactly when the verdict would otherwise look current.
-        let entries = WidgetFreshness.entryDates(now: now, hasProjection: projection != nil)
+        // Plus the gate-start hour (04:00), so the withheld state flips without waiting for a refresh.
+        let entries = SelfReportRevealRule.timelineDates(now: now, hasProjection: projection != nil)
             .map { SimpleEntry(date: $0, projection: projection) }
 
         // Refresh every 30 minutes
@@ -63,6 +64,9 @@ struct HealthDashboardWidgetEntryView: View {
     // Current only when the verdict is for the day of THIS entry (the midnight entry is judged at midnight).
     private var freshness: WidgetFreshness.State { WidgetFreshness.state(projection: projection, at: entry.date) }
     private var isStale: Bool { freshness == .stale }
+    /// Self-report gate (S1): the app has not been told how the day feels yet, so show no verdict or values.
+    /// nil (a projection written before the field existed) counts as revealed.
+    private var withheld: Bool { SelfReportRevealRule.isWithheld(todayRevealed: projection?.todayRevealed, at: entry.date) }
     private var asOfText: String? { WidgetFreshness.asOfLabel(projection: projection, state: freshness) }
 
     private var readinessLine: String {
@@ -108,19 +112,29 @@ struct HealthDashboardWidgetEntryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: stackSpacing) {
-            headerCompact
+            if withheld {
+                Spacer(minLength: 0)
+                Text("Rate on iPhone to reveal")
+                    .font(isSmall ? .footnote.weight(.semibold) : .headline)
+                    .foregroundStyle(valueColor)
+                    .shadow(color: inkShadow, radius: shadowRadius, x: 0, y: 1)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            } else {
+                headerCompact
 
-            metricRow(label: "RHR",
-                      value: projection?.rhr.map { "\($0)" } ?? "—",
-                      series: rhrSeries, signal: .rhr)
+                metricRow(label: "RHR",
+                          value: projection?.rhr.map { "\($0)" } ?? "—",
+                          series: rhrSeries, signal: .rhr)
 
-            metricRow(label: "HRV",
-                      value: projection?.hrv.map { "\($0) ms" } ?? "—",
-                      series: hrvSeries, signal: .hrv)
+                metricRow(label: "HRV",
+                          value: projection?.hrv.map { "\($0) ms" } ?? "—",
+                          series: hrvSeries, signal: .hrv)
 
-            metricRow(label: "Sleep",
-                      value: projection?.sleepHours.map { String(format: "%.1f h", $0) } ?? "—",
-                      series: sleepSeries, signal: .sleep)
+                metricRow(label: "Sleep",
+                          value: projection?.sleepHours.map { String(format: "%.1f h", $0) } ?? "—",
+                          series: sleepSeries, signal: .sleep)
+            }
         }
         .padding(outerPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

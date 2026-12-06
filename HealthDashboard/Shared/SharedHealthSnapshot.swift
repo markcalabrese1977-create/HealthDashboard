@@ -790,9 +790,21 @@ struct WidgetProjection: Codable, Equatable {
     // before this field existed, which decode it as nil).
     var divergenceReason: DivergenceReason? = nil
 
+    /// Self-report gate (S1). false = today has not been rated or skipped on the phone, so the widget shows
+    /// a neutral "Rate on iPhone to reveal" state instead of the verdict and values. nil (projections
+    /// written before this field existed) and true both mean revealed.
+    var todayRevealed: Bool? = nil
+
+    /// A copy with the reveal state changed (used when a rating lands between refreshes).
+    func with(todayRevealed: Bool?) -> WidgetProjection {
+        var c = self
+        c.todayRevealed = todayRevealed
+        return c
+    }
+
     /// The one place a projection is built, so every writer stamps the verdict day.
     static func make(readiness: ReadinessResult, snapshot: SharedHealthSnapshot, history: [DailyHealthPoint],
-                     divergenceReason: DivergenceReason? = nil) -> WidgetProjection {
+                     divergenceReason: DivergenceReason? = nil, todayRevealed: Bool? = nil) -> WidgetProjection {
         WidgetProjection(
             truth: readiness.truth,
             flagCount: readiness.flags.count,
@@ -805,8 +817,45 @@ struct WidgetProjection: Codable, Equatable {
             sleepSeries: DaySeries.aligned(history, days: 28) { $0.sleepHours },
             updatedAt: snapshot.updatedAt,
             verdictDayISO: history.last?.dayISO,
-            divergenceReason: divergenceReason
+            divergenceReason: divergenceReason,
+            todayRevealed: todayRevealed
         )
+    }
+}
+
+// MARK: - Self-report render rule (S1)
+//
+// Shared by the widget, the Watch app and the complications, which only ever see `todayRevealed` (the
+// TRUE rated state: false whenever today is unrated, at any hour). The 04:00 night guard is applied here, at
+// render time, so a projection written at 02:00 unrated is shown at 03:59 and withheld at 04:00.
+enum SelfReportRevealRule {
+    /// Local hour at which the morning gate starts (the app's rating sheet uses the same hour).
+    static let selfReportGateStartHour = 4
+
+    static func isNightWindow(_ date: Date, calendar: Calendar = .current) -> Bool {
+        calendar.component(.hour, from: date) < selfReportGateStartHour
+    }
+
+    /// Withheld only when the state says unrated AND the gate has started for the date being rendered.
+    static func isWithheld(todayRevealed: Bool?, at date: Date, calendar: Calendar = .current) -> Bool {
+        todayRevealed == false && !isNightWindow(date, calendar: calendar)
+    }
+
+    /// The next local gate start strictly after `date`.
+    static func nextGateStart(after date: Date, calendar: Calendar = .current) -> Date {
+        calendar.nextDate(after: date, matching: DateComponents(hour: selfReportGateStartHour, minute: 0, second: 0),
+                          matchingPolicy: .nextTime) ?? date.addingTimeInterval(86_400)
+    }
+
+    /// Timeline entry dates: now, the next midnight, and the gate starts, so the widget flips at 04:00 and
+    /// ages at midnight without waiting for a refresh.
+    static func timelineDates(now: Date, hasProjection: Bool, calendar: Calendar = .current) -> [Date] {
+        var dates = WidgetFreshness.entryDates(now: now, hasProjection: hasProjection, calendar: calendar)
+        guard hasProjection else { return dates }
+        let midnight = WidgetFreshness.nextMidnight(after: now, calendar: calendar)
+        for g in [nextGateStart(after: now, calendar: calendar), nextGateStart(after: midnight, calendar: calendar)]
+        where !dates.contains(g) { dates.append(g) }
+        return dates.sorted()
     }
 }
 
