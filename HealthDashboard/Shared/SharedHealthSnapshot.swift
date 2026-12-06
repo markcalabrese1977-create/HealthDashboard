@@ -400,6 +400,23 @@ struct ReadinessDriver: Codable, Equatable {
 /// Cluster flags are additive on top of the original (dateISO, rawTotal, rawTruth)
 /// schema. Older stored records won't have them — decodeIfPresent defaults to
 /// false so existing log entries decode cleanly without migration.
+/// Per-signal integer scores behind a day's verdict, as the engine computed them.
+/// Identity: hrv + rhr + sleep + sleepEff + temp + spo2 + rr + pain + sick + convergenceBonus == rawRecovery,
+/// and rawRecovery + loadMod == rawTotal.
+struct SignalScores: Codable, Equatable {
+    var hrv: Int
+    var rhr: Int
+    var sleep: Int
+    var sleepEff: Int
+    var temp: Int
+    var spo2: Int
+    var rr: Int
+    var pain: Int
+    var sick: Int
+    var convergenceBonus: Int
+    var loadMod: Int
+}
+
 struct DailyVerdictRecord: Codable, Equatable {
     let dateISO: String          // "yyyy-MM-dd"
     let rawTotal: Int            // recoveryScore + loadMod before gating
@@ -429,6 +446,10 @@ struct DailyVerdictRecord: Codable, Equatable {
     // load-origin gate-skip for those days, matching the old no-skip behavior).
     let rawRecoveryTruth: ReadinessStatus
 
+    // Per-signal scores (see SignalScores). Optional + forward-only: nil for records written before
+    // this field existed (decodeIfPresent), same pattern as rawRecovery.
+    let signalScores: SignalScores?
+
     init(
         dateISO: String,
         rawTotal: Int,
@@ -443,7 +464,8 @@ struct DailyVerdictRecord: Codable, Equatable {
         rrUp10: Bool = false,
         sleepEffLow: Bool = false,
         sick: Bool = false,
-        rawRecoveryTruth: ReadinessStatus
+        rawRecoveryTruth: ReadinessStatus,
+        signalScores: SignalScores? = nil
     ) {
         self.dateISO = dateISO
         self.rawTotal = rawTotal
@@ -459,12 +481,14 @@ struct DailyVerdictRecord: Codable, Equatable {
         self.sleepEffLow = sleepEffLow
         self.sick = sick
         self.rawRecoveryTruth = rawRecoveryTruth
+        self.signalScores = signalScores
     }
 
     private enum CodingKeys: String, CodingKey {
         case dateISO, rawTotal, rawRecovery, rawTruth
         case hrvDown10, hrvDownTrend, hrvConcern, rhrUp4, sleepShort1, tempUp03, rrUp10, sleepEffLow, sick
         case rawRecoveryTruth
+        case signalScores
     }
 
     init(from decoder: Decoder) throws {
@@ -486,6 +510,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         sick = try c.decodeIfPresent(Bool.self, forKey: .sick) ?? false
         // Old records default to rawTruth → gate-skip stays disabled for those days.
         rawRecoveryTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .rawRecoveryTruth) ?? rawTruth
+        signalScores = try c.decodeIfPresent(SignalScores.self, forKey: .signalScores)   // nil for older records
     }
 }
 

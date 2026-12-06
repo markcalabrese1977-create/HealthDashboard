@@ -452,7 +452,12 @@ enum ReadinessEngine {
                 rrUp10: rrUp10,
                 sleepEffLow: sleepEffLow,
                 sick: sickFlag,
-                rawRecoveryTruth: rawRecoveryTruth
+                rawRecoveryTruth: rawRecoveryTruth,
+                signalScores: SignalScores(
+                    hrv: hrvScore, rhr: rhrScore, sleep: sleepScore, sleepEff: sleepEffScore,
+                    temp: tempScore, spo2: spo2Score, rr: rrScore, pain: painScore, sick: sickScore,
+                    convergenceBonus: convergenceBonus, loadMod: loadMod
+                )
             )
         )
 
