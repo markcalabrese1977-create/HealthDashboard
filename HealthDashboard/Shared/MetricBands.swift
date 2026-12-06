@@ -5,8 +5,9 @@ import Foundation
 // not modified or called from here; MetricToneTests drives the real engine across every boundary so a
 // change to a band there fails a test here.
 //
-// Source lines (ReadinessEngine.swift): HRV :126-141, RHR :153-165, sleep :170-186, efficiency :192-205,
-// temp :209-215, RR :228-234.
+// Source lines (ReadinessEngine.swift, as of the R0 merge; they drift, so search the matching
+// "// <signal> score" comment in evaluate()): HRV :124-146, RHR :151-165, sleep :172-184,
+// efficiency :192-205, temp :209-215, RR :228-233. Band thresholds are named in ReadinessTuning.
 
 nonisolated enum MetricSignal: String, CaseIterable {
     case rhr, hrv, sleep, wristTemp, respRate, sleepEfficiency, spo2, sleepQuality, trainingLoad, strengthLoad

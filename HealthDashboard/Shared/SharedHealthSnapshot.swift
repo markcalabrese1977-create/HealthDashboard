@@ -400,6 +400,23 @@ struct ReadinessDriver: Codable, Equatable {
 /// Cluster flags are additive on top of the original (dateISO, rawTotal, rawTruth)
 /// schema. Older stored records won't have them — decodeIfPresent defaults to
 /// false so existing log entries decode cleanly without migration.
+/// Per-signal integer scores behind a day's verdict, as the engine computed them.
+/// Identity: hrv + rhr + sleep + sleepEff + temp + spo2 + rr + pain + sick + convergenceBonus == rawRecovery,
+/// and rawRecovery + loadMod == rawTotal.
+struct SignalScores: Codable, Equatable {
+    var hrv: Int
+    var rhr: Int
+    var sleep: Int
+    var sleepEff: Int
+    var temp: Int
+    var spo2: Int
+    var rr: Int
+    var pain: Int
+    var sick: Int
+    var convergenceBonus: Int
+    var loadMod: Int
+}
+
 struct DailyVerdictRecord: Codable, Equatable {
     let dateISO: String          // "yyyy-MM-dd"
     let rawTotal: Int            // recoveryScore + loadMod before gating
@@ -429,6 +446,10 @@ struct DailyVerdictRecord: Codable, Equatable {
     // load-origin gate-skip for those days, matching the old no-skip behavior).
     let rawRecoveryTruth: ReadinessStatus
 
+    // Per-signal scores (see SignalScores). Optional + forward-only: nil for records written before
+    // this field existed (decodeIfPresent), same pattern as rawRecovery.
+    let signalScores: SignalScores?
+
     init(
         dateISO: String,
         rawTotal: Int,
@@ -443,7 +464,8 @@ struct DailyVerdictRecord: Codable, Equatable {
         rrUp10: Bool = false,
         sleepEffLow: Bool = false,
         sick: Bool = false,
-        rawRecoveryTruth: ReadinessStatus
+        rawRecoveryTruth: ReadinessStatus,
+        signalScores: SignalScores? = nil
     ) {
         self.dateISO = dateISO
         self.rawTotal = rawTotal
@@ -459,12 +481,14 @@ struct DailyVerdictRecord: Codable, Equatable {
         self.sleepEffLow = sleepEffLow
         self.sick = sick
         self.rawRecoveryTruth = rawRecoveryTruth
+        self.signalScores = signalScores
     }
 
     private enum CodingKeys: String, CodingKey {
         case dateISO, rawTotal, rawRecovery, rawTruth
         case hrvDown10, hrvDownTrend, hrvConcern, rhrUp4, sleepShort1, tempUp03, rrUp10, sleepEffLow, sick
         case rawRecoveryTruth
+        case signalScores
     }
 
     init(from decoder: Decoder) throws {
@@ -486,6 +510,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         sick = try c.decodeIfPresent(Bool.self, forKey: .sick) ?? false
         // Old records default to rawTruth → gate-skip stays disabled for those days.
         rawRecoveryTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .rawRecoveryTruth) ?? rawTruth
+        signalScores = try c.decodeIfPresent(SignalScores.self, forKey: .signalScores)   // nil for older records
     }
 }
 
@@ -654,6 +679,18 @@ struct ReadinessResult: Codable, Equatable {
     // `loadMod` clause. Lets presentation say a no-push day is load-blocked.
     //   nil = not populated (snapshots/payloads encoded before this field existed, `.empty`)
     var canPushKeyLiftWithoutLoad: Bool? = nil
+
+    // The baselines evaluate() already computes and scores against, exposed unchanged (additive, not read
+    // by any consumer yet). `sleepTarget` is the engine's sleep reference (today: max(7.0, median)).
+    // `tempBase` is nil with fewer than 3 baseline samples. `trimpBase` is the median of positive baseline TRIMP.
+    //   nil = not populated (snapshots/payloads encoded before these fields existed, `.empty`) or no data
+    var rhrBase: Double? = nil
+    var hrvBase: Double? = nil
+    var sleepTarget: Double? = nil
+    var tempBase: Double? = nil
+    var rrBase: Double? = nil
+    var spo2Base: Double? = nil
+    var trimpBase: Double? = nil
 }
 extension ReadinessResult {
     /// Inert placeholder shown only for the instant between view creation and the
@@ -1492,8 +1529,9 @@ enum RedConfirmation: String, Codable, Equatable {
 enum ShadowTuning {
     /// recoveryScore at or below this keeps a one-night red red. Same scale as `rawRecovery`.
     static let redSeverityOverrideRecoveryScore = -10
-    /// Mirrors the literal in ReadinessEngine's forceRed (`pain >= 5 && ...`, ReadinessEngine.swift:391).
-    /// The engine has no named constant to share, and the engine is under modification hold.
+    /// Mirrors ReadinessTuning.painForceRedMinLevel (the engine's forceRed pain threshold). Kept as its
+    /// own literal because this file is compiled into targets that don't include the engine; pinned to
+    /// the engine constant by ReadinessTuningTests.
     static let painSymptomThreshold = 5
     /// Entries kept in the shadow log (one per day, newest kept).
     static let shadowLogRetentionDays = 365

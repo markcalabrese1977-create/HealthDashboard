@@ -4,7 +4,7 @@ Live plan only. History: HealthDashboard-Build-Plan-Archive.md. Git facts: run s
 
 ## Now
 
-- **R0 — behavior-neutral engine pass** (branch r0-engine-neutral). Three commits, each shipped alone: named constants; baselines on ReadinessResult; per-signal scores on DailyVerdictRecord. Exit: parity goldens byte-identical, then device check.
+- **R0 device check** — behavior-neutral engine pass (named constants; baselines on ReadinessResult; per-signal scores on DailyVerdictRecord) is merged into the install branch. Exit: install on device, confirm verdict, scores and flags are unchanged and the verdict log decodes old and new records.
 
 ## Next
 
@@ -67,6 +67,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 
 ## Decisions
 
+- 2026-12-06 R0 built and merged into device-test: named constants (cf84943), baselines on ReadinessResult (1ab384d), per-signal scores on DailyVerdictRecord (a9f2cde). Parity golden byte-identical; MetricBands engine-line comment refreshed. Device check pending.
 - 2026-12-06 CLAUDE.md carries the methodology invariants as live rules; the plan no longer restates them.
 - 2026-12-06 Engine modification hold retired; no longer observed. Per-item exit gates and parity goldens govern.
 - 2026-12-06 Narrow background fetch was built 12/04; supersedes the 12/02 conditional decision.

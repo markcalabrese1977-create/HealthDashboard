@@ -185,8 +185,11 @@ final class ReadinessParityTests: XCTestCase {
             let out = try Self.run(f)
             let want = try XCTUnwrap(g[f.name], f.name)
 
-            // DailyVerdictRecord: every field, exact.
-            XCTAssertEqual(try XCTUnwrap(out["record"] as? NSDictionary),
+            // DailyVerdictRecord: every pre-existing field, exact. `signalScores` was added after the
+            // golden (R0 commit 3); asserted in SignalScoresTests.
+            var gotRecord = try XCTUnwrap(out["record"] as? [String: Any])
+            gotRecord.removeValue(forKey: "signalScores")
+            XCTAssertEqual(gotRecord as NSDictionary,
                            try XCTUnwrap(want["record"] as? NSDictionary),
                            "\(f.name): DailyVerdictRecord drifted from main golden")
 
@@ -194,6 +197,10 @@ final class ReadinessParityTests: XCTestCase {
             var got = try XCTUnwrap(out["result"] as? [String: Any])
             got.removeValue(forKey: "rawRecoveryTruth")
             got.removeValue(forKey: "canPushKeyLiftWithoutLoad")   // added after the golden; asserted in CanPushWithoutLoadTests
+            // Baselines added after the golden (R0 commit 2); asserted in ReadinessBaselinesTests.
+            for k in ["rhrBase", "hrvBase", "sleepTarget", "tempBase", "rrBase", "spo2Base", "trimpBase"] {
+                got.removeValue(forKey: k)
+            }
             XCTAssertEqual(got as NSDictionary, try XCTUnwrap(want["result"] as? NSDictionary),
                            "\(f.name): ReadinessResult drifted from main golden")
         }
