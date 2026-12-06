@@ -94,6 +94,10 @@ enum HealthMetric: String, Identifiable {
         }
     }
 
+    /// A daily-EVENT metric: a session produces load and a rest day produces none (stored as nil). Nil here is
+    /// zero load, not missing data, so it is charted as bars with empty rest-day slots and summarised per session.
+    var isDailyEvent: Bool { self == .trainingLoad || self == .strengthLoad }
+
     func values(from history: [DailyHealthPoint]) -> [Double?] {
         history.map { point in
             switch self {
@@ -263,7 +267,13 @@ struct MetricDetailView: View {
     private var todayValue: Double? { presentValues.last }
 
     private var stats: WindowedStats {
-        WindowedStats.make(dayISOs: history.map(\.dayISO), values: allValues)
+        // Event metrics: a rest day is not a reading, so the windows hold sessions only.
+        WindowedStats.make(dayISOs: history.map(\.dayISO),
+                           values: metric.isDailyEvent ? DayBarsLayout.sessions(allValues) : allValues)
+    }
+
+    private func countNote(_ n: Int, of total: Int) -> String {
+        metric.isDailyEvent ? DayBarsText.sessionsNote(n) : WindowedStats.nText(n, of: total)
     }
 
     private var delta: Double? { display?.trueDelta }
@@ -371,6 +381,17 @@ struct MetricDetailView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
+                    } else if metric.isDailyEvent {
+                        let hero = LoadHero.make(dayISOs: history.map(\.dayISO), values: allValues,
+                                                 format: { metric.formatValue($0) })
+                        Text(hero.value)
+                            .font(.system(size: 48, weight: .bold, design: .rounded))
+                            .foregroundStyle(hero.value == "—" ? .secondary : .primary)
+                        if let caption = hero.caption {
+                            Text(caption)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
                     } else if let t = todayValue {
                         Text(metric.formatValue(t))
                             .font(.system(size: 48, weight: .bold, design: .rounded))
@@ -399,6 +420,10 @@ struct MetricDetailView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
 
+                    if metric.isDailyEvent {
+                        DayBars(values: chartValues, height: 100,
+                                accessibilityLabel: "\(metric.title), last \(chartValues.count) days, bars are sessions, rest days empty")
+                    } else {
                     ZStack(alignment: .topLeading) {
                         Sparkline(
                             values: chartValues,
@@ -431,8 +456,11 @@ struct MetricDetailView: View {
                         }
                     }
                     .frame(height: 100)
+                    }
 
-                    Text(DaySeries.caption(days: chartValues.count, endISO: history.last?.dayISO))
+                    Text(metric.isDailyEvent
+                         ? DayBarsText.caption(days: chartValues.count, endISO: history.last?.dayISO)
+                         : DaySeries.caption(days: chartValues.count, endISO: history.last?.dayISO))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
 
@@ -464,16 +492,16 @@ struct MetricDetailView: View {
                         .foregroundStyle(.secondary)
 
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                        StatCell(label: "7-day avg (prior 7 days)",
+                        StatCell(label: metric.isDailyEvent ? "Avg per session (prior 7 days)" : "7-day avg (prior 7 days)",
                                  value: stats.sevenDayAvg.map { metric.formatValue($0) } ?? "—",
-                                 note: WindowedStats.nText(stats.sevenDayN, of: 7))
+                                 note: countNote(stats.sevenDayN, of: 7))
                         StatCell(label: baselineCellLabel, value: baselineCellValue, note: nil)
-                        StatCell(label: "28-day low",
+                        StatCell(label: metric.isDailyEvent ? "28-day low session" : "28-day low",
                                  value: stats.low.map { metric.formatValue($0) } ?? "—",
-                                 note: WindowedStats.nText(stats.rangeN, of: 28))
-                        StatCell(label: "28-day high",
+                                 note: countNote(stats.rangeN, of: 28))
+                        StatCell(label: metric.isDailyEvent ? "28-day high session" : "28-day high",
                                  value: stats.high.map { metric.formatValue($0) } ?? "—",
-                                 note: WindowedStats.nText(stats.rangeN, of: 28))
+                                 note: countNote(stats.rangeN, of: 28))
                     }
                 }
 

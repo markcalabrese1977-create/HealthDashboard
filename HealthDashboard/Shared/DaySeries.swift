@@ -44,6 +44,16 @@ nonisolated enum DaySeries {
         return f.string(from: Date(timeIntervalSince1970: Double(i + offset) * 86_400))
     }
 
+    /// "Dec 5". Falls back to the ISO string if malformed.
+    static func shortDate(_ iso: String) -> String {
+        guard let i = dayIndex(iso) else { return iso }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "MMM d"
+        return f.string(from: Date(timeIntervalSince1970: Double(i) * 86_400))
+    }
+
     /// "28 days · Nov 8–Dec 5", for a visible chart caption.
     static func caption(days n: Int, endISO: String?) -> String {
         guard let endISO, let end = dayIndex(endISO) else { return "\(n) days" }
