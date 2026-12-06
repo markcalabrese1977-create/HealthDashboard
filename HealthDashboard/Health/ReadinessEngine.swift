@@ -11,13 +11,13 @@ enum ReadinessEngine {
     // Returns nil when any guard fails; caller treats nil as "no data for this night."
     static func efficiency(asleep: Double?, inBed: Double?) -> Double? {
         guard let a = asleep, let b = inBed else { return nil }
-        guard a >= 3.0, b >= 4.0 else { return nil }
-        let minGapHours = 0.08   // ~5 minutes
+        guard a >= ReadinessTuning.effMinAsleepHours, b >= ReadinessTuning.effMinInBedHours else { return nil }
+        let minGapHours = ReadinessTuning.effMinGapHours   // ~5 minutes
         guard b >= a + minGapHours else { return nil }
-        let maxGapHours = 2.0
+        let maxGapHours = ReadinessTuning.effMaxGapHours
         guard (b - a) <= maxGapHours else { return nil }
         let e = a / b
-        return max(0.0, min(1.2, e))
+        return max(0.0, min(ReadinessTuning.effClampMax, e))
     }
 
     static func evaluate(history: [DailyHealthPoint], manual: ManualReadinessInputs) -> ReadinessResult {
@@ -69,7 +69,7 @@ enum ReadinessEngine {
 
         // MARK: - Baseline window (prefer up to 28 days, exclude today)
         // If you only have 7, it behaves like before.
-        let maxBaselineDays = 28
+        let maxBaselineDays = ReadinessTuning.baselineMaxDays
         let baselineSlice: [DailyHealthPoint] = {
             guard full.count >= 2 else { return full }
             let withoutToday = Array(full.dropLast())
@@ -81,19 +81,19 @@ enum ReadinessEngine {
         let rhrBase = median(
             baselineSlice
                 .compactMap { $0.restingHR }
-                .filter { $0 >= 35 && $0 <= 110 }
+                .filter { $0 >= ReadinessTuning.rhrPlausibleMin && $0 <= ReadinessTuning.rhrPlausibleMax }
         )
         let hrvBase = median(
             baselineSlice
                 .compactMap { $0.hrvMS }
-                .filter { $0 >= 5 && $0 <= 250 }
+                .filter { $0 >= ReadinessTuning.hrvPlausibleMin && $0 <= ReadinessTuning.hrvPlausibleMax }
         )
         let sleepBase = median(baselineSlice.compactMap { $0.sleepHours })
         let spo2Base  = median(baselineSlice.compactMap { $0.spo2Pct })
 
         // Wrist temp: stored as absolute °C in history, so compute delta vs baseline median.
         let tempSeries = baselineSlice.compactMap { $0.wristTempDeltaC }
-        let tempBase = tempSeries.count >= 3 ? median(tempSeries) : nil
+        let tempBase = tempSeries.count >= ReadinessTuning.tempBaselineMinSamples ? median(tempSeries) : nil
 
         // Respiratory rate baseline (sleep RR)
         let rrBase = median(baselineSlice.compactMap { $0.respiratoryRate })
@@ -122,26 +122,26 @@ enum ReadinessEngine {
         // Single-day negative score capped at -1
         // HRV score (vs baseline median; cap upside)
         if let cur = today?.hrvMS,
-           cur >= 5, cur <= 250,
+           cur >= ReadinessTuning.hrvPlausibleMin, cur <= ReadinessTuning.hrvPlausibleMax,
            let base = hrvBase, base > 0 {
             let d = pctDelta(current: cur, base: base)
             switch d {
-            case (-0.05)...(0.08):
+            case ReadinessTuning.hrvBandNeutralLow...ReadinessTuning.hrvBandNeutralHigh:
                 hrvScore = 0
-            case (-0.12)...(-0.05):
+            case ReadinessTuning.hrvBandMinus1Floor...ReadinessTuning.hrvBandNeutralLow:
                 hrvScore = -1
-            case (-0.30)...(-0.12):
+            case ReadinessTuning.hrvBandMinus2Floor...ReadinessTuning.hrvBandMinus1Floor:
                 hrvScore = -2
-            case ..<(-0.30):
+            case ..<ReadinessTuning.hrvBandMinus2Floor:
                 hrvScore = -3
-            case (0.08)...(0.20):
+            case ReadinessTuning.hrvBandNeutralHigh...ReadinessTuning.hrvBandPlus1Ceiling:
                 hrvScore = +1
             default:
                 hrvScore = +2
             }
 
             // Tier 3 demotion: cap single-day negative contribution at -1.
-            if hrvScore < -1 { hrvScore = -1 }
+            if hrvScore < ReadinessTuning.hrvSingleDayFloor { hrvScore = ReadinessTuning.hrvSingleDayFloor }
 
             if hrvScore < 0 { flags.append("HRV ↓") }
         }
@@ -149,18 +149,18 @@ enum ReadinessEngine {
         // RHR score (absolute bpm deviation; cap upside)
         // RHR score (only if plausible)
         if let cur = today?.restingHR,
-           cur >= 35, cur <= 110,
+           cur >= ReadinessTuning.rhrPlausibleMin, cur <= ReadinessTuning.rhrPlausibleMax,
            let base = rhrBase {
 
             let d = cur - base
             // Tightened now that RHR is sleep-window-derived (observed range: 3 bpm over
             // 4 nights) rather than Apple's all-day signal (could swing 14 bpm/day from noise).
-            if abs(d) <= 2 { rhrScore = 0 }
-            else if d > 2 && d <= 4 { rhrScore = -1 }
-            else if d > 4 && d <= 6 { rhrScore = -2 }
-            else if d > 6 { rhrScore = -3 }
-            else if d < -2 && d >= -4 { rhrScore = +1 }
-            else if d < -4 { rhrScore = +2 }
+            if abs(d) <= ReadinessTuning.rhrBandNeutralBpm { rhrScore = 0 }
+            else if d > ReadinessTuning.rhrBandNeutralBpm && d <= ReadinessTuning.rhrBand1Bpm { rhrScore = -1 }
+            else if d > ReadinessTuning.rhrBand1Bpm && d <= ReadinessTuning.rhrBand2Bpm { rhrScore = -2 }
+            else if d > ReadinessTuning.rhrBand2Bpm { rhrScore = -3 }
+            else if d < -ReadinessTuning.rhrBandNeutralBpm && d >= -ReadinessTuning.rhrBand1Bpm { rhrScore = +1 }
+            else if d < -ReadinessTuning.rhrBand1Bpm { rhrScore = +2 }
 
             if rhrScore < 0 { flags.append("RHR ↑") }
         }
@@ -196,7 +196,7 @@ enum ReadinessEngine {
             // Example baseline 0.92 -> 0.84 is meaningful.
             // Sleep efficiency is useful, but it is noisy.
             // Treat it as a supporting signal unless the drop is clearly large.
-            if d >= -0.04 {
+            if d >= ReadinessTuning.effScorePenaltyDrop {
                 sleepEffScore = 0
             } else {
                 sleepEffScore = -1
@@ -208,18 +208,18 @@ enum ReadinessEngine {
         // Wrist temp score (delta vs baseline)
         if let cur = today?.wristTempDeltaC, let base = tempBase {
             let d = cur - base
-            if abs(d) <= 0.2 { tempScore = 0 }
-            else if d > 0.2 && d <= 0.4 { tempScore = -1 }
-            else if d > 0.4 && d <= 0.7 { tempScore = -2 }
-            else if d > 0.7 { tempScore = -3 }
+            if abs(d) <= ReadinessTuning.tempBandNeutral { tempScore = 0 }
+            else if d > ReadinessTuning.tempBandNeutral && d <= ReadinessTuning.tempBand1 { tempScore = -1 }
+            else if d > ReadinessTuning.tempBand1 && d <= ReadinessTuning.tempBand2 { tempScore = -2 }
+            else if d > ReadinessTuning.tempBand2 { tempScore = -3 }
             if tempScore < 0 { flags.append("Wrist Temp ↑") }
         }
 
         // SpO2 score (only if abnormal vs personal median)
         if let cur = today?.spo2Pct, let base = spo2Base {
             let delta = base - cur
-            if delta <= 1.0 { spo2Score = 0 }
-            else if delta <= 2.0 { spo2Score = -1 }
+            if delta <= ReadinessTuning.spo2Band1Drop { spo2Score = 0 }
+            else if delta <= ReadinessTuning.spo2Band2Drop { spo2Score = -1 }
             else { spo2Score = -2 }
             if spo2Score < 0 { flags.append("SpO2 ↓") }
         }
@@ -227,18 +227,18 @@ enum ReadinessEngine {
         // Respiratory rate score (early illness/strain)
         if let cur = today?.respiratoryRate, let base = rrBase {
             let d = cur - base
-            if d < 1.0 { rrScore = 0 }
-            else if d < 2.0 { rrScore = -1 }
+            if d < ReadinessTuning.rrScoreBand1 { rrScore = 0 }
+            else if d < ReadinessTuning.rrScoreBand2 { rrScore = -1 }
             else { rrScore = -2 }
             if rrScore < 0 { flags.append("Resp Rate ↑") }
         }
 
         // MARK: - Manual reality inputs (minimal)
-        let pain = clamp(manual.painLevel, 0, 10)
-        let painScore: Int = (pain <= 2) ? 0 : (pain <= 4) ? -1 : (pain <= 6) ? -2 : -3
+        let pain = clamp(manual.painLevel, 0, ReadinessTuning.painInputMax)
+        let painScore: Int = (pain <= ReadinessTuning.painBandNone) ? 0 : (pain <= ReadinessTuning.painBand1) ? -1 : (pain <= ReadinessTuning.painBand2) ? -2 : -3
         if painScore < 0 { flags.append("Pain ↑") }
 
-        let sickScore: Int = manual.isSick ? -4 : 0
+        let sickScore: Int = manual.isSick ? ReadinessTuning.sickPenalty : 0
         if manual.isSick { flags.append("Sick") }
 
         // var: convergenceBonus (below, after clusterCount is known) mutates this
@@ -262,19 +262,19 @@ enum ReadinessEngine {
 
                     if let trimp = t.dailyTrimp, trimp > 0, let base = trimpBase, base > 0 {
                         let ratio = trimp / base
-                        if ratio > 2.0      { workoutLoadScore = -3 }
-                        else if ratio > 1.5 { workoutLoadScore = -2 }
-                        else if ratio > 1.2 { workoutLoadScore = -1 }
+                        if ratio > ReadinessTuning.trimpRatioMinus3      { workoutLoadScore = -3 }
+                        else if ratio > ReadinessTuning.trimpRatioMinus2 { workoutLoadScore = -2 }
+                        else if ratio > ReadinessTuning.trimpRatioMinus1 { workoutLoadScore = -1 }
                     } else {
                         // Fallback: spike detector on energy or minutes
                         let workoutEnergyBase = median(baselineSlice.compactMap { $0.workoutEnergyKcal })
                         let workoutMinBase    = median(baselineSlice.compactMap { $0.workoutMinutes })
                         if let base = workoutEnergyBase, let v = t.workoutEnergyKcal, base > 0 {
-                            if v > base * 1.5      { workoutLoadScore = -2 }
-                            else if v > base * 1.2 { workoutLoadScore = -1 }
+                            if v > base * ReadinessTuning.energyRatioMinus2      { workoutLoadScore = -2 }
+                            else if v > base * ReadinessTuning.energyRatioMinus1 { workoutLoadScore = -1 }
                         } else if let base = workoutMinBase, let v = t.workoutMinutes, base > 0 {
-                            if v > max(base * 1.5, base + 30)  { workoutLoadScore = -2 }
-                            else if v > max(base * 1.2, base + 15) { workoutLoadScore = -1 }
+                            if v > max(base * ReadinessTuning.minutesRatioMinus2, base + ReadinessTuning.minutesAddMinus2)  { workoutLoadScore = -2 }
+                            else if v > max(base * ReadinessTuning.minutesRatioMinus1, base + ReadinessTuning.minutesAddMinus1) { workoutLoadScore = -1 }
                         }
                     }
 
@@ -284,9 +284,9 @@ enum ReadinessEngine {
                     let exBase    = median(baselineSlice.compactMap { $0.exerciseMinutes })
 
                     var highs = 0
-                    if let base = stepsBase, let v = t.steps, base > 0, v > base * 1.25 { highs += 1 }
-                    if let base = moveBase, let v = t.activeEnergyKcal, base > 0, v > base * 1.25 { highs += 1 }
-                    if let base = exBase, let v = t.exerciseMinutes, base > 0, v > base * 1.25 { highs += 1 }
+                    if let base = stepsBase, let v = t.steps, base > 0, v > base * ReadinessTuning.activityHighRatio { highs += 1 }
+                    if let base = moveBase, let v = t.activeEnergyKcal, base > 0, v > base * ReadinessTuning.activityHighRatio { highs += 1 }
+                    if let base = exBase, let v = t.exerciseMinutes, base > 0, v > base * ReadinessTuning.activityHighRatio { highs += 1 }
 
                     let activityScore = (highs == 0) ? 0 : (highs == 1) ? -1 : -2
 
@@ -296,15 +296,15 @@ enum ReadinessEngine {
         // MARK: - Clustering overrides (coach logic)
         let hrvDown10: Bool = {
             guard let cur = today?.hrvMS,
-                  cur >= 5, cur <= 250,
+                  cur >= ReadinessTuning.hrvPlausibleMin, cur <= ReadinessTuning.hrvPlausibleMax,
                   let base = hrvBase, base > 0 else { return false }
-            return pctDelta(current: cur, base: base) <= -0.10
+            return pctDelta(current: cur, base: base) <= ReadinessTuning.hrvDownClusterPct
         }()
         
         let hrvDownTrend: Bool = {
             let last4 = Array(full.suffix(4))
                 .compactMap { $0.hrvMS }
-                .filter { $0 >= 5 && $0 <= 250 }
+                .filter { $0 >= ReadinessTuning.hrvPlausibleMin && $0 <= ReadinessTuning.hrvPlausibleMax }
 
             guard last4.count == 4 else { return false }
 
@@ -318,7 +318,7 @@ enum ReadinessEngine {
             let totalDrop = last4[0] - last4[3]
             let totalDropPct = totalDrop / last4[0]
 
-            return totalDropPct >= 0.15
+            return totalDropPct >= ReadinessTuning.hrvTrendMinDropPct
         }()
 
         // Tightened from 4.0 to 3.0 bpm now that RHR is sleep-window-derived — the cleaner
@@ -326,9 +326,9 @@ enum ReadinessEngine {
         // under the unchanged field name `rhrUp4` (verdict log schema is not being touched).
         let rhrUp3: Bool = {
             guard let cur = today?.restingHR,
-                  cur >= 35, cur <= 110,
+                  cur >= ReadinessTuning.rhrPlausibleMin, cur <= ReadinessTuning.rhrPlausibleMax,
                   let base = rhrBase else { return false }
-            return (cur - base) >= 3.0
+            return (cur - base) >= ReadinessTuning.rhrUpClusterBpm
         }()
 
         let sleepShort1: Bool = {
@@ -338,7 +338,7 @@ enum ReadinessEngine {
 
         let tempUp03: Bool = {
             guard let cur = today?.wristTempDeltaC, let base = tempBase else { return false }
-            return (cur - base) >= 0.3
+            return (cur - base) >= ReadinessTuning.tempUpClusterC
         }()
 
         // 2-day trailing average prevents a single noisy night from firing the cluster flag.
@@ -347,10 +347,10 @@ enum ReadinessEngine {
         // cluster flag uses the smoothed input.
         let rrUp10: Bool = {
             guard let base = rrBase else { return false }
-            let recentRR = Array(full.suffix(2)).compactMap { $0.respiratoryRate }
+            let recentRR = Array(full.suffix(ReadinessTuning.rrSmoothingDays)).compactMap { $0.respiratoryRate }
             guard !recentRR.isEmpty else { return false }
             let avg = recentRR.reduce(0, +) / Double(recentRR.count)
-            return (avg - base) >= 1.0
+            return (avg - base) >= ReadinessTuning.rrUpClusterDelta
         }()
 
         let sleepEffLow: Bool = {
@@ -359,7 +359,7 @@ enum ReadinessEngine {
 
             // Sleep efficiency is noisy. Only treat it as a cluster/push-blocking signal
             // when the drop is clearly large.
-            return (effCur - base) <= -0.10
+            return (effCur - base) <= ReadinessTuning.sleepEffLowDrop
         }()
 
         let sickFlag = manual.isSick
@@ -382,20 +382,20 @@ enum ReadinessEngine {
         // not drive a Red verdict; convergence of three+ independent cluster flags should.
         // Applied to recoveryScore (not just total) so it also participates in the
         // pain-based forceRed condition below.
-        let convergenceBonus = (clusterCount >= 3) ? -1 : 0
+        let convergenceBonus = (clusterCount >= ReadinessTuning.convergenceMinClusters) ? ReadinessTuning.convergencePenalty : 0
         recoveryScore += convergenceBonus
 
-        let forceYellow = clusterCount >= 2
-        let forceRed = clusterCount >= 3
+        let forceYellow = clusterCount >= ReadinessTuning.forceYellowClusters
+        let forceRed = clusterCount >= ReadinessTuning.forceRedClusters
             || (manual.isSick && (hrvDown10 || rhrUp3 || tempUp03 || sleepShort1 || rrUp10))
-            || (pain >= 5 && recoveryScore <= -4)
+            || (pain >= ReadinessTuning.painForceRedMinLevel && recoveryScore <= ReadinessTuning.painForceRedRecoveryMax)
 
         // MARK: - Truth color (based on recovery + load + overrides)
         let total = recoveryScore + loadMod
 
         // Keep your preference: do not Yellow from one moderate negative.
-        let yellowTotalCutoff = -4
-        let redTotalCutoff = -7
+        let yellowTotalCutoff = ReadinessTuning.yellowTotalCutoff
+        let redTotalCutoff = ReadinessTuning.redTotalCutoff
 
         // Shared verdict logic: thresholds, cluster count, and force rules are identical
         // whether load is included or excluded. Called twice — once with total (full verdict)
@@ -404,7 +404,7 @@ enum ReadinessEngine {
             var v: ReadinessStatus
             if score <= redTotalCutoff {
                 v = .red
-            } else if clusterCount >= 2 || score <= yellowTotalCutoff {
+            } else if clusterCount >= ReadinessTuning.forceYellowClusters || score <= yellowTotalCutoff {
                 v = .yellow
             } else {
                 v = .green
@@ -504,7 +504,7 @@ enum ReadinessEngine {
         // (load- or recovery-driven yellow/red, where rawTruth itself is not green) stays
         // authoritative. Sick/high-pain still hard-bias to reduce cost.
         var action = rawTruth
-        if manual.isSick || pain >= 7 { action = .red }
+        if manual.isSick || pain >= ReadinessTuning.painActionRedMinLevel { action = .red }
 
         // “Push permission” (general)
         let canPushKeyLift: Bool =
@@ -514,9 +514,9 @@ enum ReadinessEngine {
             && !tempUp03
             && !rrUp10
             && !sleepEffLow
-            && pain <= 2
+            && pain <= ReadinessTuning.pushMaxPain
             && !manual.isSick
-            && loadMod >= -1
+            && loadMod >= ReadinessTuning.pushMinLoadMod
 
         // Push permission with the LOAD term removed: exactly the clauses above, except
         //  (a) the verdict clause uses the load-stripped recovery verdict and is not held by the
@@ -531,7 +531,7 @@ enum ReadinessEngine {
             && !tempUp03
             && !rrUp10
             && !sleepEffLow
-            && pain <= 2
+            && pain <= ReadinessTuning.pushMaxPain
             && !manual.isSick
 
         // Output strings. Single source of truth: the card (ReadinessPresentation) and the
@@ -567,7 +567,7 @@ enum ReadinessEngine {
         }
 
         // Keep flags short and useful
-        let uniqueFlags = Array(Dictionary(grouping: flags, by: { $0 }).keys).prefix(6)
+        let uniqueFlags = Array(Dictionary(grouping: flags, by: { $0 }).keys).prefix(ReadinessTuning.maxFlags)
 
         // Signal deltas returned in ReadinessResult (and read by hrvDeltaMS below). Declared
         // outside #if DEBUG so Release compiles; same arithmetic as the DEBUG-only versions
@@ -608,10 +608,10 @@ enum ReadinessEngine {
         let effDeltaAbs: Double? = (effCur != nil && effBase != nil) ? (effCur! - effBase!) : nil
 
         #if DEBUG
-        if let r = today?.restingHR, !(r >= 35 && r <= 110) {
+        if let r = today?.restingHR, !(r >= ReadinessTuning.rhrPlausibleMin && r <= ReadinessTuning.rhrPlausibleMax) {
             print("🧾 RHR ignored as implausible: \(r)")
         }
-        if let h = today?.hrvMS, !(h >= 5 && h <= 250) {
+        if let h = today?.hrvMS, !(h >= ReadinessTuning.hrvPlausibleMin && h <= ReadinessTuning.hrvPlausibleMax) {
             print("🧾 HRV ignored as implausible: \(h)")
         }
         #endif
@@ -678,7 +678,7 @@ enum ReadinessEngine {
         ].filter { $0 }.count
 
         let confidence: ReadinessConfidence = {
-            if availableHighTrustSignals < 2 || availableCoreSignals < 3 {
+            if availableHighTrustSignals < ReadinessTuning.confMinHighTrust || availableCoreSignals < ReadinessTuning.confMinCore {
                 return .low
             }
 
@@ -686,11 +686,11 @@ enum ReadinessEngine {
                 return .medium
             }
 
-            if availableHighTrustSignals >= 3 && availableCoreSignals >= 5 && signalAgreementCount >= 2 {
+            if availableHighTrustSignals >= ReadinessTuning.confHighHighTrust && availableCoreSignals >= ReadinessTuning.confHighCore && signalAgreementCount >= ReadinessTuning.confHighAgreement {
                 return .high
             }
 
-            if availableHighTrustSignals >= 3 && availableCoreSignals >= 5 && signalAgreementCount == 0 {
+            if availableHighTrustSignals >= ReadinessTuning.confHighHighTrust && availableCoreSignals >= ReadinessTuning.confHighCore && signalAgreementCount == 0 {
                 return .high
             }
 
@@ -758,7 +758,7 @@ enum ReadinessEngine {
 
         let topDrivers = drivers
             .sorted { $0.impact > $1.impact }
-            .prefix(3)
+            .prefix(ReadinessTuning.maxDrivers)
         
         let cardioLoad = today?.dailyTrimp ?? 0
         let mechanicalLoad = MechanicalLoadReader.read(for: Date())

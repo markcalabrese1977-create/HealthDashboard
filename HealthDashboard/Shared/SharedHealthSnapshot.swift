@@ -1295,8 +1295,9 @@ enum RedConfirmation: String, Codable, Equatable {
 enum ShadowTuning {
     /// recoveryScore at or below this keeps a one-night red red. Same scale as `rawRecovery`.
     static let redSeverityOverrideRecoveryScore = -10
-    /// Mirrors the literal in ReadinessEngine's forceRed (`pain >= 5 && ...`, ReadinessEngine.swift:391).
-    /// The engine has no named constant to share, and the engine is under modification hold.
+    /// Mirrors ReadinessTuning.painForceRedMinLevel (the engine's forceRed pain threshold). Kept as its
+    /// own literal because this file is compiled into targets that don't include the engine; pinned to
+    /// the engine constant by ReadinessTuningTests.
     static let painSymptomThreshold = 5
     /// Entries kept in the shadow log (one per day, newest kept).
     static let shadowLogRetentionDays = 365
