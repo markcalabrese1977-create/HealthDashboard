@@ -414,6 +414,28 @@ final class RunMarkerTests: XCTestCase {
         XCTAssertFalse(all.contains { $0.source == "observer" }, "a marker over a week old is dropped on the next write")
     }
 
+    /// Observer callbacks run concurrently (one leader, N joiners). Each begin/finish is a load-modify-save of
+    /// one array, so without serialisation a begin that loaded before a finish saved writes the finished marker
+    /// back: "started, never finished" for a run that completed.
+    func testConcurrentJoinersAndALeaderLeaveNoDanglingMarkers() async {
+        for _ in 0..<20 {
+            defaults.removeObject(forKey: RunMarkers.key)
+            let d = defaults!
+            let state = background
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<9 { // 1 leader + 8 joiners, all start together and finish in any order
+                    group.addTask {
+                        let id = RunMarkers.begin(source: "observer", state: state, defaults: d)
+                        await Task.yield()
+                        RunMarkers.finish(id, defaults: d)
+                    }
+                }
+            }
+            XCTAssertTrue(RunMarkers.load(defaults: d).isEmpty,
+                          "every started run clears its marker: \(RunMarkers.load(defaults: d).count) left")
+        }
+    }
+
     func testTheDumpListsUnfinishedRuns() {
         let shared = UserDefaults(suiteName: SharedStore.appGroupID)
         let saved = shared?.data(forKey: RunMarkers.key)
