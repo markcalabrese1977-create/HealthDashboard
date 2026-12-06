@@ -49,3 +49,30 @@ final class WeeklyToneWatchTests: XCTestCase {
         XCTAssertTrue(s.contains("MetricPresentation."))
     }
 }
+
+@MainActor
+final class WeeklyNarrativeToneTests: XCTestCase {
+    private func w(_ t: String, _ a: Double, _ b: Double) -> WeeklySummary.MetricWeek {
+        WeeklySummary.MetricWeek(title: t, thisWeekAvg: a, priorWeekAvg: b, unit: "", higherIsBetter: true, formatDigits: 0)
+    }
+
+    func testDirectionIsTheEngineTone() {
+        XCTAssertEqual(w("Resting HR", 61.5, 60).direction, .neutral, "inside +/-2 bpm: no 'elevated'")
+        XCTAssertEqual(w("Resting HR", 63, 60).direction, .down)
+        XCTAssertEqual(w("Resting HR", 57, 60).direction, .up)
+        XCTAssertEqual(w("HRV", 33, 30).direction, .up)
+        XCTAssertEqual(w("HRV", 28, 30).direction, .down)
+        XCTAssertEqual(w("Resp Rate", 12, 14).direction, .neutral, "a drop is not scored")
+        XCTAssertEqual(w("Resp Rate", 15.5, 14).direction, .down)
+    }
+
+    func testArrowAndNarrativeCannotDisagree() {
+        for m in [w("Resting HR", 63, 60), w("HRV", 33, 30), w("Sleep", 6.4, 7.0), w("Resp Rate", 12, 14), w("HRV", 30.5, 30)] {
+            switch m.tone {
+            case .favorable:   XCTAssertEqual(m.direction, .up)
+            case .unfavorable: XCTAssertEqual(m.direction, .down)
+            case .neutral:     XCTAssertEqual(m.direction, .neutral)
+            }
+        }
+    }
+}

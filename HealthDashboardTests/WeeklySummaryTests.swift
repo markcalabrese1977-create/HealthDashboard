@@ -100,7 +100,7 @@ final class WeeklySummaryTests: XCTestCase {
         XCTAssertEqual(s.metrics.map { $0.title }, ["HRV", "Resting HR", "Sleep", "Sleep Eff", "Resp Rate"])
 
         let expected: [(title: String, this: Double, prior: Double, dir: WeeklySummary.MetricWeek.Direction)] = [
-            ("HRV",        30.0,                29.428571428571427, .up),
+            ("HRV",        30.0,                29.428571428571427, .neutral),   // +1.9%: inside the engine's band (migrated from .up)
             ("Resting HR", 60.0,                60.142857142857146, .neutral),
             ("Sleep",      7.333333333333333,   7.392857142857143,  .neutral),
             ("Sleep Eff",  92.47138638748567,   92.62598471699432,  .neutral),
@@ -130,7 +130,7 @@ final class WeeklySummaryTests: XCTestCase {
         let s = try wednesdaySummary()
         XCTAssertEqual(
             s.narrative,
-            "HRV averaged 30 ms this week, up 1 ms from last week — a positive recovery trend. Sleep was consistent at 7h 19m average. Resting HR held steady at 60 bpm. You trained 1 day this week."
+            "HRV was stable this week, averaging 30 ms. Sleep was consistent at 7h 19m average. Resting HR held steady at 60 bpm. You trained 1 day this week."
         )
     }
 
@@ -393,7 +393,7 @@ final class WeeklySummaryTests: XCTestCase {
         XCTAssertEqual(s.readinessColor, .green)
         XCTAssertEqual(
             s.narrative,
-            "HRV averaged 30 ms this week, up 1 ms from last week — a positive recovery trend. Sleep was consistent at 7h 19m average. Resting HR held steady at 60 bpm. You trained 1 day this week."
+            "HRV was stable this week, averaging 30 ms. Sleep was consistent at 7h 19m average. Resting HR held steady at 60 bpm. You trained 1 day this week."
         )
     }
 

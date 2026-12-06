@@ -16,11 +16,15 @@ struct WeeklySummary {
             return t - p
         }
 
+        /// Narrative and arrow share one rule: the engine's tone for the week-over-week change.
+        /// `.up` = the engine would award points, `.down` = it would deduct, `.neutral` = inside its band
+        /// (or an unscored move, e.g. a drop in resp rate).
         var direction: Direction {
-            guard let d = delta else { return .neutral }
-            if abs(d) < 0.5 { return .neutral }
-            let improved = higherIsBetter ? d > 0 : d < 0
-            return improved ? .up : .down
+            switch tone {
+            case .favorable:   return .up
+            case .unfavorable: return .down
+            case .neutral:     return .neutral
+            }
         }
 
         enum Direction { case up, down, neutral }
