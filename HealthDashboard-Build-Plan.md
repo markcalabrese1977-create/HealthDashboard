@@ -64,6 +64,8 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-24 [unassigned] Stashes (two HD, one EP) are patch-exported: apply or drop.
 - F-25 [unassigned] Delete merged branches (HD origin/readiness-gate-hold-messaging; EP fix/planmemory-inprogress, origin/feat/coach-first-mvp).
 - F-26 [unassigned] EP feat/in-app-guide to main, after the known-failures check.
+- F-27 [R1] A DEBUG replay (`SharedStore.dumpR1Replay()`, once per launch) prints, per stored day, what R1 variants A (as written), B (+ sick within 3 days) and C (B + yellow floor) would have changed; read it before deciding the open R1 questions.
+- F-28 [unassigned] Illness carryover or a third manual state ('under the weather'): 12/05 was green with recovery 0 while the owner was unwell; no measured signal showed it. Decide after the R1 replay.
 
 ## Decisions
 

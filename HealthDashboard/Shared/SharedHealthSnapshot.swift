@@ -896,6 +896,13 @@ enum WidgetFreshness {
 nonisolated enum VerdictPersistence {
     @TaskLocal static var isSuppressed = false
 
+    #if DEBUG
+    /// DEBUG diagnostic hook (R1 replay). When bound, a SUPPRESSED appendVerdictLog hands the record it
+    /// would have written to this box instead of dropping it. Writes nothing; nil (unbound) by default.
+    final class Capture: @unchecked Sendable { var record: DailyVerdictRecord? }
+    @TaskLocal static var capture: Capture? = nil
+    #endif
+
     static func withSuppressedPersistence<T>(_ body: () throws -> T) rethrows -> T {
         try $isSuppressed.withValue(true) {
             try body()
@@ -1366,7 +1373,12 @@ enum SharedStore {
 
         // Weekly-summary (and any other result-only) evaluations: no load, no upsert, no
         // trim, no UserDefaults write. See VerdictPersistence.
-        if VerdictPersistence.isSuppressed { return }
+        if VerdictPersistence.isSuppressed {
+            #if DEBUG
+            VerdictPersistence.capture?.record = record
+            #endif
+            return
+        }
 
         guard let d = defaults() else { return }
 

@@ -964,6 +964,10 @@ struct ContentView: View {
         QueryTiming.dump()
         RefreshDurationLog.dumpRefreshDurations()
         SharedStore.dumpSubThresholdYellows()
+        if !R1Replay.hasRun {   // once per launch, after the first applied refresh
+            R1Replay.hasRun = true
+            SharedStore.dumpR1Replay()
+        }
         #endif
     }
 
