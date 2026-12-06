@@ -184,15 +184,19 @@ Display it as Apple's number **if** HealthKit exposes it. **Status: not verified
 
 ### Pending merges
 
+- **Merge order, PR 4 (`ui-consistency`):** it will re-conflict with `WidgetProjection.make` on `main` (and the two projection call sites in `RefreshPipeline.swift` / `ContentView.swift`). Resolution = `3c0981e` on `device-test`: keep the `make(readiness:snapshot:history:)` factory, body on `history.last` with `DaySeries.aligned` series and `verdictDayISO`, and add `DaySeries.swift` to both Watch targets (the app and the widget; `SharedHealthSnapshot.swift` is compiled into both).
+
 - **MERGED 2026-11-17** (no-ff, pushed): `readiness-display-context` → `main` as `aa113ee`; `fix/refresh-watchdog` → `main` as `bc27e47`. Suite on `main` after each merge: 272 and 286 tests, 0 failures.
 - Device checks: (a) pain/sick set on day N reads default on day N+1 — verified 2026-11-17. Refresh (watchdog, status note) — verified 2026-11-17. Warm-room toggle persistence/reset — verified 2026-11-17. (b) a manual edit before the morning HealthKit fetch does not overwrite today's verdict-log slot with yesterday's verdict — accepted on unit test `ManualEditPersistenceTests` (not device-verified). Tile 'vs target': verified 11/16.
 - EP `feat/in-app-guide` → `main`, after the known-failures check (9 failing tests, all listed in `Tests/known_failures.txt`; `ReorderTests.test_J4…` is the flaky one).
 
 ### Follow-ups
 
+- **`ui-consistency` commit 8 (queued, after the owner's device check; in scope for this branch, not Phase 8):** `divergenceReason` (nil unless `truth != action`; "Sick reported" / "Pain reported (N/10)" / "Held from yesterday") plus a `WatchPayload` field, with tests driven through `evaluate()`.
+
 - Refresh note shows the last user-tap time and can disagree with 'As of' after auto/foreground refreshes; update it on any successful refresh or auto-hide after ~60 s.
 - **UI audit follow-ups (2026-12-05, branch `ui-consistency`; deliberately left out of that branch):**
-  - **#11** Weekly narrative text (`WeeklySummaryView`) is built from direction alone with a 0.5 threshold on every unit, so "Resting HR elevated… watch for accumulated fatigue" can sit beside a "Strong week" pill and ignores the engine's ±2 bpm tolerance.
+  - **#11** CLOSED (ui-consistency): the weekly narrative and arrows now share one rule, the engine tone from `MetricBands` (`MetricWeek.tone`); the narrative no longer says "elevated" or "improved" inside the engine's neutral band. Pinned tests migrated (`WeeklySummaryTests` HRV 30.0 vs 29.4 is `.neutral`; `WeeklyToneWatchTests`).
   - **#12** `ReadinessEngine.driverReason` ("Sleep", positive: "Above your target — a strong recovery night.") fires at `cur > median + 0.5`, not above target; it can be false when the 28-day median is under 7 h. Engine file — needs its own gate.
   - **#13** Load baselines disagree: the dashboard Training Load / Strength Load tiles use a MEAN of prior days > 0, the engine's `loadMod` uses a MEDIAN TRIMP baseline, and the detail views use a third rule.
   - **#17** Lean mass: dashboard "Lean Mass (7d Δ)" is last − first of the last 7 points; `BodyMetricDetailView` shows a linear-regression slope × 7 per week.
