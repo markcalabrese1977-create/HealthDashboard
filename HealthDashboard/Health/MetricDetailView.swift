@@ -114,6 +114,22 @@ enum HealthMetric: String, Identifiable {
         }
     }
 
+    /// The presentation signal this metric charts (nil: no engine band, so no minimum span).
+    var signal: MetricSignal? {
+        switch self {
+        case .rhr: return .rhr
+        case .hrv: return .hrv
+        case .sleep: return .sleep
+        case .wristTemp: return .wristTemp
+        case .respRate: return .respRate
+        case .sleepEff: return .sleepQuality
+        case .sleepEfficiency: return .sleepEfficiency
+        case .spo2: return .spo2
+        case .trainingLoad: return .trainingLoad
+        case .strengthLoad: return .strengthLoad
+        }
+    }
+
     func formatValue(_ v: Double) -> String {
         switch self {
         case .rhr:      return "\(Int(v.rounded())) bpm"
@@ -134,6 +150,54 @@ enum HealthMetric: String, Identifiable {
 // MARK: - Detail text (pure, so the strings are testable without a view)
 
 enum MetricDetailText {
+
+    /// The one MetricDisplay for a detail metric; nil for the composite (no engine delta).
+    static func display(metric: HealthMetric, result: ReadinessResult, today: DailyHealthPoint?) -> MetricDisplay? {
+        switch metric {
+        case .rhr:             return MetricPresentation.rhr(result: result, today: today)
+        case .hrv:             return MetricPresentation.hrv(result: result, today: today)
+        case .sleep:           return MetricPresentation.sleep(result: result, today: today)
+        case .wristTemp:       return MetricPresentation.wristTemp(result: result, today: today)
+        case .respRate:        return MetricPresentation.respRate(result: result, today: today)
+        case .sleepEfficiency: return MetricPresentation.sleepEfficiency(result: result)
+        case .spo2:            return MetricPresentation.spo2(today: today)
+        case .trainingLoad:    return MetricPresentation.trainingLoad(today: today)
+        case .strengthLoad:    return MetricPresentation.strengthLoad(today: today)
+        case .sleepEff:        return nil
+        }
+    }
+
+    /// "Today's context" text, gated by the engine's tone so it never claims a contribution the engine
+    /// did not score.
+    static func interpretation(metric: HealthMetric, display d: MetricDisplay?, formatBaseline: String?) -> String {
+        guard let d else {
+            return "Sleep Quality is a composite of the night; it is shown for context and is not compared with a baseline here."
+        }
+        if let note = d.unavailableNote {
+            switch metric {
+            case .strengthLoad:
+                return "Strength Load is not scored against a baseline. It feeds sleep-quality strain and training-stress trends, but not the readiness score."
+            case .trainingLoad:
+                return "Training Load has no baseline exposed yet (\(note)), so it is not compared here. Its effect on readiness is applied inside the engine."
+            default:
+                return "No baseline is exposed for \(metric.title) yet (\(note)), so it is not compared here."
+            }
+        }
+        guard let delta = d.trueDelta, let base = formatBaseline, d.baselineValue != nil else {
+            return "Not enough data yet to interpret this metric against your baseline."
+        }
+        let baseName = d.baselineName?.label.lowercased() ?? "baseline"
+        let dir = delta >= 0 ? "above" : "below"
+        let size = d.deltaLine.map { "\($0)" } ?? ""
+        switch d.tone {
+        case .favorable:
+            return "\(metric.title) is \(dir) your \(baseName) of \(base) (\(size)). The engine counts this in your favour today."
+        case .unfavorable:
+            return "\(metric.title) is \(dir) your \(baseName) of \(base) (\(size)). This is contributing to today's readiness score."
+        case .neutral:
+            return "\(metric.title) is within the range the engine scores as neutral against your \(baseName) of \(base) (\(size)). It is not affecting today's readiness score."
+        }
+    }
 
     /// The hero's delta line for every metric except the engine-sourced efficiency and wrist-temp heroes.
     static func deltaLine(metric: HealthMetric, delta d: Double) -> String {
@@ -177,66 +241,53 @@ struct MetricDetailView: View {
     let readiness: ReadinessResult
 
     private var allValues: [Double?] { metric.values(from: history) }
+
+    /// 28 calendar-day slots ending at the last history day (nil = gap in the line).
+    private var chartValues: [Double?] {
+        DaySeries.aligned(dayISOs: history.map(\.dayISO), values: allValues, days: 28)
+    }
+
+    private var chartSpan: Double? {
+        guard let signal = metric.signal else { return nil }
+        return MetricBands.chartSpan(signal, reference: baseline ?? hdMedian(chartValues.compactMap { $0 }))
+    }
     private var presentValues: [Double] { allValues.compactMap { $0 } }
 
-    private var baseline: Double? {
-        let base = Array(presentValues.dropLast())
-        guard base.count >= 3 else { return nil }
-        let sorted = base.sorted()
-        if sorted.count % 2 == 1 { return sorted[sorted.count / 2] }
-        return (sorted[(sorted.count / 2) - 1] + sorted[sorted.count / 2]) / 2.0
+    private var display: MetricDisplay? {
+        MetricDetailText.display(metric: metric, result: readiness, today: history.last)
     }
+
+    /// The engine baseline (nil when the engine does not expose one: no fallback median).
+    private var baseline: Double? { display?.baselineValue }
 
     private var todayValue: Double? { presentValues.last }
 
-    private var sevenDayValues: [Double] { Array(presentValues.suffix(7)) }
-    private var sevenDayAvg: Double? {
-        guard !sevenDayValues.isEmpty else { return nil }
-        return sevenDayValues.reduce(0, +) / Double(sevenDayValues.count)
+    private var stats: WindowedStats {
+        WindowedStats.make(dayISOs: history.map(\.dayISO), values: allValues)
     }
 
-    private var allTimeMin: Double? { presentValues.min() }
-    private var allTimeMax: Double? { presentValues.max() }
+    private var delta: Double? { display?.trueDelta }
 
-    private var delta: Double? {
-        guard let t = todayValue, let b = baseline else { return nil }
-        return t - b
-    }
+    private var deltaColor: Color { color(for: display?.tone ?? .neutral) }
 
-    private var deltaColor: Color {
-        guard let d = delta else { return .secondary }
-        return color(for: d)
-    }
-
-    private func color(for d: Double) -> Color {
-        let favorable = metric.higherIsBetter ? d >= 0 : d <= 0
-        return abs(d) < 0.3 ? .secondary : favorable ? .green : .orange
+    private func color(for tone: MetricTone) -> Color {
+        switch tone {
+        case .favorable:   return .green
+        case .unfavorable: return .orange
+        case .neutral:     return .secondary
+        }
     }
 
     private var interpretation: String {
-        guard todayValue != nil, let b = baseline, let d = delta else {
-            return "Not enough data yet to interpret this metric against your baseline."
-        }
+        MetricDetailText.interpretation(metric: metric, display: display,
+                                        formatBaseline: baseline.map { metric.formatValue($0) })
+    }
 
-        let pct = abs(d / b) * 100
-        let direction = d >= 0 ? "above" : "below"
-        let favorable = metric.higherIsBetter ? d >= 0 : d <= 0
+    private var baselineCellLabel: String { display?.baselineName?.label ?? "28-day baseline" }
 
-        let context: String
-        if pct < 3 {
-            context = "\(metric.title) is within normal variation of your baseline (\(metric.formatValue(b))). No action needed."
-        } else if favorable {
-            context = "\(metric.title) is \(String(format: "%.0f", pct))% \(direction) your baseline of \(metric.formatValue(b)). This is a positive recovery signal."
-        } else if metric == .strengthLoad {
-            // Strength Load (mechanicalLoad) is NOT an input to the readiness score — it
-            // feeds sleep-quality strain and training-stress trends only. TRIMP (Training
-            // Load) does feed readiness via loadMod; mechanicalLoad does not. Don't overclaim.
-            context = "\(metric.title) is \(String(format: "%.0f", pct))% \(direction) your baseline of \(metric.formatValue(b)). This adds to your training-stress trend and sleep-quality strain, but it does not currently factor into the readiness score."
-        } else {
-            context = "\(metric.title) is \(String(format: "%.0f", pct))% \(direction) your baseline of \(metric.formatValue(b)). This is contributing to today's readiness score."
-        }
-
-        return context
+    private var baselineCellValue: String {
+        if let b = baseline { return metric.formatValue(b) }
+        return display?.unavailableNote ?? "—"
     }
 
     var body: some View {
@@ -283,14 +334,14 @@ struct MetricDetailView: View {
                             if let base = readiness.effBase, let delta = readiness.effDelta {
                                 Text(MetricDetailText.efficiencyDeltaLine(delta: delta, base: base))
                                     .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(delta >= -0.04 ? Color.secondary : Color.orange)
+                                    .foregroundStyle(deltaColor)
                             } else if let base = readiness.effBase {
                                 Text("Norm: \(Int((base * 100).rounded()))%")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.secondary)
                             }
                         } else {
-                            Text("--")
+                            Text("—")
                                 .font(.system(size: 48, weight: .bold, design: .rounded))
                                 .foregroundStyle(.secondary)
                             Text("Efficiency unavailable last night")
@@ -311,7 +362,7 @@ struct MetricDetailView: View {
                                 .font(.system(size: 48, weight: .bold, design: .rounded))
                             Text(hero.subline)
                                 .font(.subheadline.weight(.medium))
-                                .foregroundStyle(color(for: readiness.tempDelta ?? 0))
+                                .foregroundStyle(deltaColor)
                         } else {
                             Text("--")
                                 .font(.system(size: 48, weight: .bold, design: .rounded))
@@ -325,7 +376,7 @@ struct MetricDetailView: View {
                             .font(.system(size: 48, weight: .bold, design: .rounded))
 
                         if let d = delta {
-                            let dStr = MetricDetailText.deltaLine(metric: metric, delta: d)
+                            let dStr = display?.deltaLine ?? MetricDetailText.deltaLine(metric: metric, delta: d)
                             Text(dStr)
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(deltaColor)
@@ -350,22 +401,21 @@ struct MetricDetailView: View {
 
                     ZStack(alignment: .topLeading) {
                         Sparkline(
-                                                    values: allValues,
-                                                    lineWidth: 2.5,
-                                                    height: 100,
-                                                    showDot: true,
-                                                    showRangeBand: false
-                                                )
+                            values: chartValues,
+                            lineWidth: 2.5,
+                            height: 100,
+                            showDot: true,
+                            showRangeBand: false,
+                            minSpan: chartSpan,
+                            accessibilityLabel: DaySeries.accessibilityLabel(
+                                name: metric.title, days: chartValues.count,
+                                latest: chartValues.last(where: { $0 != nil }).flatMap { $0 }.map { metric.formatValue($0) })
+                        )
                         .frame(height: 100)
 
-                        // Baseline reference line
-                        if let b = baseline {
-                            let present = allValues.compactMap { $0 }
-                            let minV = present.min() ?? 0
-                            let maxV = present.max() ?? 1
-                            let range = max(maxV - minV, 0.0001)
-                            let t = (b - minV) / range
-                            let yFrac = CGFloat(1.0 - t)
+                        // Baseline reference line, on the same y window as the sparkline
+                        if let b = baseline, let w = SparklineLayout.window(present: chartValues.compactMap { $0 }, minSpan: chartSpan) {
+                            let yFrac = CGFloat(SparklineLayout.y(b, lo: w.lo, hi: w.hi))
 
                             GeometryReader { geo in
                                 Path { path in
@@ -382,12 +432,16 @@ struct MetricDetailView: View {
                     }
                     .frame(height: 100)
 
+                    Text(DaySeries.caption(days: chartValues.count, endISO: history.last?.dayISO))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
                     if let b = baseline {
                         HStack {
                             Circle()
                                 .fill(Color.secondary.opacity(0.4))
                                 .frame(width: 6, height: 6)
-                            Text("Baseline: \(metric.formatValue(b))")
+                            Text("\(baselineCellLabel): \(metric.formatValue(b))")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -410,10 +464,16 @@ struct MetricDetailView: View {
                         .foregroundStyle(.secondary)
 
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                        StatCell(label: "7-day avg", value: sevenDayAvg.map { metric.formatValue($0) } ?? "--")
-                        StatCell(label: "28-day baseline", value: baseline.map { metric.formatValue($0) } ?? "--")
-                        StatCell(label: "Personal low", value: allTimeMin.map { metric.formatValue($0) } ?? "--")
-                        StatCell(label: "Personal high", value: allTimeMax.map { metric.formatValue($0) } ?? "--")
+                        StatCell(label: "7-day avg (prior 7 days)",
+                                 value: stats.sevenDayAvg.map { metric.formatValue($0) } ?? "—",
+                                 note: WindowedStats.nText(stats.sevenDayN, of: 7))
+                        StatCell(label: baselineCellLabel, value: baselineCellValue, note: nil)
+                        StatCell(label: "28-day low",
+                                 value: stats.low.map { metric.formatValue($0) } ?? "—",
+                                 note: WindowedStats.nText(stats.rangeN, of: 28))
+                        StatCell(label: "28-day high",
+                                 value: stats.high.map { metric.formatValue($0) } ?? "—",
+                                 note: WindowedStats.nText(stats.rangeN, of: 28))
                     }
                 }
 
@@ -472,6 +532,7 @@ struct MetricDetailView: View {
 private struct StatCell: View {
     let label: String
     let value: String
+    var note: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -480,6 +541,11 @@ private struct StatCell: View {
                 .foregroundStyle(.secondary)
             Text(value)
                 .font(.subheadline.weight(.semibold))
+            if let note {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
