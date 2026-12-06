@@ -21,6 +21,11 @@ nonisolated enum RunMarkers {
     /// A marker younger than this may simply be a run in progress.
     static let unfinishedMinAge: TimeInterval = 60
 
+    /// begin/finish are a load-modify-save of one array, and observer callbacks (a leader and its joiners) call
+    /// them concurrently from detached tasks. Without this lock a begin that loaded before a finish saved writes
+    /// the finished marker back, which the dump then reports as "started, never finished".
+    private static let lock = NSLock()
+
     private static var shared: UserDefaults? { UserDefaults(suiteName: SharedStore.appGroupID) }
 
     /// Writes the marker synchronously (before any HealthKit work) and returns its id. nil in Release.
@@ -29,6 +34,7 @@ nonisolated enum RunMarkers {
                       defaults: UserDefaults? = nil) -> String? {
         #if DEBUG
         let id = UUID().uuidString
+        lock.lock(); defer { lock.unlock() }
         var all = load(defaults: defaults).filter { now.timeIntervalSince($0.start) < maxAge }
         all.append(RefreshRunMarker(id: id, source: source, start: now,
                                     appState: state.appState, protectedData: state.protectedDataAvailable))
@@ -44,6 +50,7 @@ nonisolated enum RunMarkers {
     static func finish(_ id: String?, defaults: UserDefaults? = nil) {
         #if DEBUG
         guard let id else { return }
+        lock.lock(); defer { lock.unlock() }
         let all = load(defaults: defaults)
         guard all.contains(where: { $0.id == id }) else { return }
         save(all.filter { $0.id != id }, defaults: defaults)
