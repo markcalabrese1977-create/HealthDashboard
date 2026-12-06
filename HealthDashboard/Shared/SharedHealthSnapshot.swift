@@ -545,6 +545,50 @@ enum ReadinessRedLoadCopy {
     static let explanation = "Today’s training pushed load well above your usual. The red reflects load, not recovery. Keep the rest of today easy."
 }
 
+// Why the headline verdict colour differs from the recommended action. Derived from fields the engine already
+// returns plus the stored manual inputs (the result does not carry sick/pain); ReadinessEngine is untouched.
+// nil = they agree, so there is nothing to explain.
+nonisolated enum DivergenceReason: Codable, Equatable {
+    case sick
+    case pain(Int)
+    case held
+
+    /// Full wording (Watch, detail surfaces).
+    var text: String {
+        switch self {
+        case .sick:          return "Sick reported"
+        case .pain(let n):   return "Pain reported (\(n)/10)"
+        case .held:          return "Held from yesterday"
+        }
+    }
+
+    /// Few characters, for a widget header next to the verdict pill.
+    var shortText: String {
+        switch self {
+        case .sick: return "Sick"
+        case .pain: return "Pain"
+        case .held: return "Held"
+        }
+    }
+
+    /// Mirrors how the engine builds `action` from `rawTruth` (a sick or pain >= 7 day is forced red) and how
+    /// the hysteresis gate builds `truth` (a raw green held amber). Sick wins over pain; both win over a hold.
+    static func make(truth: ReadinessStatus, rawTruth: ReadinessStatus, action: ReadinessStatus,
+                     manual: ManualReadinessInputs) -> DivergenceReason? {
+        guard truth != action else { return nil }
+        let pain = min(max(manual.painLevel, 0), 10)
+        if (manual.isSick || pain >= 7) && rawTruth != .red {
+            return manual.isSick ? .sick : .pain(pain)
+        }
+        if truth != rawTruth { return .held }
+        return nil
+    }
+
+    static func make(result: ReadinessResult, manual: ManualReadinessInputs) -> DivergenceReason? {
+        make(truth: result.truth, rawTruth: result.rawTruth, action: result.action, manual: manual)
+    }
+}
+
 struct ReadinessResult: Codable, Equatable {
     var truth: ReadinessStatus          // gated/displayed truth color
     var rawTruth: ReadinessStatus       // raw computed truth (before hysteresis gate)
@@ -678,6 +722,9 @@ struct WidgetProjection: Codable, Equatable {
     let hrvSeries: [Double?]
     let sleepSeries: [Double?]
     let updatedAt: Date
+    // Why the pill colour and the recommended action differ; nil = they agree (and for projections written
+    // before this field existed, which decode it as nil).
+    var divergenceReason: DivergenceReason? = nil
 }
 
 // MARK: - Verdict persistence scope

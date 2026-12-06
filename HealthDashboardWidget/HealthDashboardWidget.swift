@@ -59,7 +59,12 @@ struct HealthDashboardWidgetEntryView: View {
         return "\(projection.truth.title) · \(projection.flagCount) flag" + (projection.flagCount == 1 ? "" : "s")
     }
 
-    private var statusPillText: String { projection?.truth.title ?? "—" }
+    private var statusPillText: String {
+        let title = projection?.truth.title ?? "—"
+        // Medium only: the small header is already full with the flag count.
+        if !isSmall, let reason = projection?.divergenceReason { return "\(title) · \(reason.shortText)" }
+        return title
+    }
 
     // Layout tuning (keeps it from “jumping”)
     private var outerPadding: CGFloat { isSmall ? 10 : 12 }

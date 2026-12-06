@@ -909,7 +909,8 @@ struct ContentView: View {
                 rhrSeries: DaySeries.aligned(history, days: 28) { $0.restingHR },
                 hrvSeries: DaySeries.aligned(history, days: 28) { $0.hrvMS },
                 sleepSeries: DaySeries.aligned(history, days: 28) { $0.sleepHours },
-                updatedAt: snapshot.updatedAt
+                updatedAt: snapshot.updatedAt,
+                divergenceReason: DivergenceReason.make(result: readiness, manual: manual)
             )
         )
 

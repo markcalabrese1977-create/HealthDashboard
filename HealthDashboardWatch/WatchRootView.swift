@@ -80,6 +80,12 @@ private struct VerdictTab: View {
                         .font(.subheadline.weight(.medium))
                         .multilineTextAlignment(.center)
 
+                    if let reason = payload.divergenceReason {
+                        Text(reason.text)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+
                     Text(result.actionMessage)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
