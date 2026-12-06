@@ -30,6 +30,10 @@ struct WeeklySummary {
 
         enum Direction { case up, down, neutral }
 
+        /// Unit shown after a week-over-week DELTA. A change in a percentage is percentage points, the
+        /// unit the detail screen and the engine's efficiency band use; the weekly value itself stays "%".
+        var deltaUnit: String { unit == "%" ? "pp" : unit }
+
         // MARK: Engine-band tone (what the weekly arrow shows)
 
         /// The week-over-week change against the engine's own bands: nil when there is no change to judge
@@ -525,8 +529,7 @@ private struct WeekMetricRow: View {
         guard let d = metric.delta else { return "" }
         let absd = abs(d)
         if metric.title == "Sleep" { return SignedFormat.duration(absd) }
-        let unitStr = metric.unit == "%" ? "%" : " \(metric.unit)"
-        return String(format: "%.\(metric.formatDigits)f", absd) + unitStr
+        return String(format: "%.\(metric.formatDigits)f", absd) + " \(metric.deltaUnit)"
     }
 
     var body: some View {
