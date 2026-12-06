@@ -25,6 +25,39 @@ struct WeeklySummary {
         }
 
         enum Direction { case up, down, neutral }
+
+        // MARK: Engine-band tone (what the weekly arrow shows)
+
+        /// The week-over-week change against the engine's own bands: nil when there is no change to judge
+        /// or no band for this row. HRV is judged as a fraction of the prior-week mean.
+        private var judged: Double? {
+            guard let d = delta else { return nil }
+            if title == "HRV" {
+                guard let p = priorWeekAvg, p > 0 else { return nil }
+                return d / p
+            }
+            return d
+        }
+
+        /// True when the change leaves the engine's neutral band (the arrow then shows the move).
+        var movedBeyondNeutral: Bool {
+            guard let j = judged, let band = MetricBands.weeklyNeutral(title: title) else { return false }
+            return abs(j) > band
+        }
+
+        /// Green only where the engine would award points, orange where it would deduct, grey otherwise
+        /// (a drop in resp rate and an efficiency gain are never scored).
+        var tone: MetricTone {
+            guard movedBeyondNeutral, let j = judged else { return .neutral }
+            switch title {
+            case "Resting HR": return j < 0 ? .favorable : .unfavorable
+            case "HRV":        return j > MetricBands.hrvUpFraction ? .favorable : (j < 0 ? .unfavorable : .neutral)
+            case "Sleep":      return j > 0 ? .favorable : .unfavorable
+            case "Sleep Eff":  return j < 0 ? .unfavorable : .neutral
+            case "Resp Rate":  return j > 0 ? .unfavorable : .neutral
+            default:           return .neutral
+            }
+        }
     }
 
     let thisWeek: [DailyHealthPoint]
@@ -465,44 +498,32 @@ private struct WeekMetricRow: View {
 
     private func fmtVal(_ v: Double?) -> String {
         guard let v else { return "--" }
-        if metric.title == "Sleep" {
-            let h = Int(v)
-            let m = Int((v - Double(h)) * 60)
-            return "\(h)h \(m)m"
-        }
+        if metric.title == "Sleep" { return SignedFormat.duration(v) }
         let unitStr = metric.unit.isEmpty ? "" : (metric.unit == "%" ? "%" : " \(metric.unit)")
                 return String(format: "%.\(metric.formatDigits)f", v) + unitStr
     }
 
     private var arrowColor: Color {
-        switch metric.direction {
-        case .up: return .green
-        case .down: return .orange
-        case .neutral: return .secondary
+        switch metric.tone {
+        case .favorable:   return .green
+        case .unfavorable: return .orange
+        case .neutral:     return .secondary
         }
     }
 
     private var arrowIcon: String {
-            guard let d = metric.delta else { return "minus" }
-            switch metric.direction {
-            case .neutral: return "minus"
-            case .up, .down:
-                // Arrow shows the direction the value moved, not whether it improved
-                return d > 0 ? "arrow.up" : "arrow.down"
-            }
-        }
+        guard let d = metric.delta, metric.movedBeyondNeutral else { return "minus" }
+        // Arrow shows the direction the value moved, not whether it improved
+        return d > 0 ? "arrow.up" : "arrow.down"
+    }
 
     private var deltaStr: String {
-            guard let d = metric.delta else { return "" }
-            let absd = abs(d)
-            if metric.title == "Sleep" {
-                let h = Int(absd)
-                let m = Int((absd - Double(h)) * 60)
-                return m > 0 ? "\(h)h \(m)m" : "\(h)h"
-            }
-            let unitStr = metric.unit == "%" ? "%" : " \(metric.unit)"
-            return String(format: "%.\(metric.formatDigits)f", absd) + unitStr
-        }
+        guard let d = metric.delta else { return "" }
+        let absd = abs(d)
+        if metric.title == "Sleep" { return SignedFormat.duration(absd) }
+        let unitStr = metric.unit == "%" ? "%" : " \(metric.unit)"
+        return String(format: "%.\(metric.formatDigits)f", absd) + unitStr
+    }
 
     var body: some View {
         HStack(spacing: 8) {
