@@ -589,6 +589,18 @@ struct ReadinessResult: Codable, Equatable {
     // `loadMod` clause. Lets presentation say a no-push day is load-blocked.
     //   nil = not populated (snapshots/payloads encoded before this field existed, `.empty`)
     var canPushKeyLiftWithoutLoad: Bool? = nil
+
+    // The baselines evaluate() already computes and scores against, exposed unchanged (additive, not read
+    // by any consumer yet). `sleepTarget` is the engine's sleep reference (today: max(7.0, median)).
+    // `tempBase` is nil with fewer than 3 baseline samples. `trimpBase` is the median of positive baseline TRIMP.
+    //   nil = not populated (snapshots/payloads encoded before these fields existed, `.empty`) or no data
+    var rhrBase: Double? = nil
+    var hrvBase: Double? = nil
+    var sleepTarget: Double? = nil
+    var tempBase: Double? = nil
+    var rrBase: Double? = nil
+    var spo2Base: Double? = nil
+    var trimpBase: Double? = nil
 }
 extension ReadinessResult {
     /// Inert placeholder shown only for the instant between view creation and the

@@ -252,13 +252,14 @@ enum ReadinessEngine {
         // MARK: - Load / Stress modifier (separate from recovery)
         // Still simple spike detector vs baseline medians.
         var loadMod = 0
+        // Hoisted out of `if let t = today` so the result can carry it; same expression, same value.
+        let trimpBase = median(
+            baselineSlice.compactMap { $0.dailyTrimp }.filter { $0 > 0 }
+        )
                 if let t = today {
 
                     // MARK: Workout load — TRIMP-based when HR data available, energy fallback otherwise
                     var workoutLoadScore = 0
-                    let trimpBase = median(
-                        baselineSlice.compactMap { $0.dailyTrimp }.filter { $0 > 0 }
-                    )
 
                     if let trimp = t.dailyTrimp, trimp > 0, let base = trimpBase, base > 0 {
                         let ratio = trimp / base
@@ -785,7 +786,14 @@ enum ReadinessEngine {
             mechanicalLoad: mechanicalLoad,
             totalScore: total,
             rawRecoveryTruth: rawRecoveryTruth,
-            canPushKeyLiftWithoutLoad: canPushKeyLiftWithoutLoad
+            canPushKeyLiftWithoutLoad: canPushKeyLiftWithoutLoad,
+            rhrBase: rhrBase,
+            hrvBase: hrvBase,
+            sleepTarget: sleepTarget,
+            tempBase: tempBase,
+            rrBase: rrBase,
+            spo2Base: spo2Base,
+            trimpBase: trimpBase
         )
     }
 }

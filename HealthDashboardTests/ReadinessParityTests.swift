@@ -168,6 +168,10 @@ final class ReadinessParityTests: XCTestCase {
             var got = try XCTUnwrap(out["result"] as? [String: Any])
             got.removeValue(forKey: "rawRecoveryTruth")
             got.removeValue(forKey: "canPushKeyLiftWithoutLoad")   // added after the golden; asserted in CanPushWithoutLoadTests
+            // Baselines added after the golden (R0 commit 2); asserted in ReadinessBaselinesTests.
+            for k in ["rhrBase", "hrvBase", "sleepTarget", "tempBase", "rrBase", "spo2Base", "trimpBase"] {
+                got.removeValue(forKey: k)
+            }
             XCTAssertEqual(got as NSDictionary, try XCTUnwrap(want["result"] as? NSDictionary),
                            "\(f.name): ReadinessResult drifted from main golden")
         }
