@@ -823,6 +823,42 @@ struct WidgetProjection: Codable, Equatable {
     }
 }
 
+// MARK: - Self-report render rule (S1)
+//
+// Shared by the widget, the Watch app and the complications, which only ever see `todayRevealed` (the
+// TRUE rated state: false whenever today is unrated, at any hour). The 04:00 night guard is applied here, at
+// render time, so a projection written at 02:00 unrated is shown at 03:59 and withheld at 04:00.
+enum SelfReportRevealRule {
+    /// Local hour at which the morning gate starts (the app's rating sheet uses the same hour).
+    static let selfReportGateStartHour = 4
+
+    static func isNightWindow(_ date: Date, calendar: Calendar = .current) -> Bool {
+        calendar.component(.hour, from: date) < selfReportGateStartHour
+    }
+
+    /// Withheld only when the state says unrated AND the gate has started for the date being rendered.
+    static func isWithheld(todayRevealed: Bool?, at date: Date, calendar: Calendar = .current) -> Bool {
+        todayRevealed == false && !isNightWindow(date, calendar: calendar)
+    }
+
+    /// The next local gate start strictly after `date`.
+    static func nextGateStart(after date: Date, calendar: Calendar = .current) -> Date {
+        calendar.nextDate(after: date, matching: DateComponents(hour: selfReportGateStartHour, minute: 0, second: 0),
+                          matchingPolicy: .nextTime) ?? date.addingTimeInterval(86_400)
+    }
+
+    /// Timeline entry dates: now, the next midnight, and the gate starts, so the widget flips at 04:00 and
+    /// ages at midnight without waiting for a refresh.
+    static func timelineDates(now: Date, hasProjection: Bool, calendar: Calendar = .current) -> [Date] {
+        var dates = WidgetFreshness.entryDates(now: now, hasProjection: hasProjection, calendar: calendar)
+        guard hasProjection else { return dates }
+        let midnight = WidgetFreshness.nextMidnight(after: now, calendar: calendar)
+        for g in [nextGateStart(after: now, calendar: calendar), nextGateStart(after: midnight, calendar: calendar)]
+        where !dates.contains(g) { dates.append(g) }
+        return dates.sorted()
+    }
+}
+
 // MARK: - Widget freshness
 //
 // The widget's verdict is "current" only when it is for the local day of the entry being rendered;

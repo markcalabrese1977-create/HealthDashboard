@@ -18,7 +18,8 @@ struct Provider: TimelineProvider {
         // One entry for now and one at the next local midnight. Both carry the same projection; the
         // midnight entry renders stale because freshness is judged against the entry's own date. It only
         // shows if no reload happens first, which is exactly when the verdict would otherwise look current.
-        let entries = WidgetFreshness.entryDates(now: now, hasProjection: projection != nil)
+        // Plus the gate-start hour (04:00), so the withheld state flips without waiting for a refresh.
+        let entries = SelfReportRevealRule.timelineDates(now: now, hasProjection: projection != nil)
             .map { SimpleEntry(date: $0, projection: projection) }
 
         // Refresh every 30 minutes
@@ -65,7 +66,7 @@ struct HealthDashboardWidgetEntryView: View {
     private var isStale: Bool { freshness == .stale }
     /// Self-report gate (S1): the app has not been told how the day feels yet, so show no verdict or values.
     /// nil (a projection written before the field existed) counts as revealed.
-    private var withheld: Bool { projection?.todayRevealed == false }
+    private var withheld: Bool { SelfReportRevealRule.isWithheld(todayRevealed: projection?.todayRevealed, at: entry.date) }
     private var asOfText: String? { WidgetFreshness.asOfLabel(projection: projection, state: freshness) }
 
     private var readinessLine: String {

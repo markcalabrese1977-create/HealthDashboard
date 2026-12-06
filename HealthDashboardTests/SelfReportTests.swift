@@ -89,6 +89,54 @@ final class SelfReportTests: XCTestCase {
         XCTAssertNil(r?.morning)          // a session rating never invents a morning rating
     }
 
+    // MARK: night guard at render time (projection carries the true rated state)
+
+    func testProjectionStateIsFalseWhenUnratedAtAnyHour() {
+        for h in [2, 3, 4, 10, 23] {
+            XCTAssertFalse(SelfReportGate.todayRevealedState(now: date("2026-12-08", hour: h), reports: [:], calendar: cal),
+                           "unrated at \(h):00 must carry false")
+        }
+        XCTAssertTrue(SelfReportGate.todayRevealedState(now: date("2026-12-08", hour: 10),
+                                                        reports: ["2026-12-08": rated(.ready)], calendar: cal))
+        XCTAssertTrue(SelfReportGate.todayRevealedState(now: date("2026-12-08", hour: 10),
+                                                        reports: ["2026-12-08": rated(.skipped)], calendar: cal))
+    }
+
+    func testLivePipelineDependencyWritesFalseAtTwoAmUnrated() {
+        let twoAm = Calendar.current.date(bySettingHour: 2, minute: 0, second: 0, of: Date())!
+        XCTAssertFalse(RefreshPipeline.Dependencies.live.todayRevealed(twoAm))
+    }
+
+    func testProjectionWrittenAtTwoAmUnratedIsShownAt0359AndWithheldAt0400() {
+        let written = makeProjection(todayRevealed: SelfReportGate.todayRevealedState(
+            now: date("2026-12-08", hour: 2), reports: [:], calendar: cal))
+        XCTAssertEqual(written.todayRevealed, false)
+        let at0359 = date("2026-12-08", hour: 3, minute: 59)
+        let at0400 = date("2026-12-08", hour: 4, minute: 0)
+        XCTAssertFalse(SelfReportRevealRule.isWithheld(todayRevealed: written.todayRevealed, at: at0359, calendar: cal))
+        XCTAssertTrue(SelfReportRevealRule.isWithheld(todayRevealed: written.todayRevealed, at: at0400, calendar: cal))
+        // Revealed and legacy (nil) states are never withheld.
+        XCTAssertFalse(SelfReportRevealRule.isWithheld(todayRevealed: true, at: at0400, calendar: cal))
+        XCTAssertFalse(SelfReportRevealRule.isWithheld(todayRevealed: nil, at: at0400, calendar: cal))
+    }
+
+    func testTimelineHasAnEntryAtTheGateStart() {
+        XCTAssertEqual(SelfReportRevealRule.selfReportGateStartHour, SelfReportGate.selfReportGateStartHour)
+        XCTAssertEqual(SelfReportRevealRule.nextGateStart(after: date("2026-12-08", hour: 2), calendar: cal),
+                       date("2026-12-08", hour: 4))
+        XCTAssertEqual(SelfReportRevealRule.nextGateStart(after: date("2026-12-08", hour: 4), calendar: cal),
+                       date("2026-12-09", hour: 4), "strictly after")
+        // 02:00: now, 04:00, midnight, the next 04:00.
+        XCTAssertEqual(SelfReportRevealRule.timelineDates(now: date("2026-12-08", hour: 2), hasProjection: true, calendar: cal),
+                       [date("2026-12-08", hour: 2), date("2026-12-08", hour: 4),
+                        date("2026-12-09", hour: 0), date("2026-12-09", hour: 4)])
+        // 10:00: now, midnight, tomorrow 04:00.
+        XCTAssertEqual(SelfReportRevealRule.timelineDates(now: date("2026-12-08", hour: 10), hasProjection: true, calendar: cal),
+                       [date("2026-12-08", hour: 10), date("2026-12-09", hour: 0), date("2026-12-09", hour: 4)])
+        XCTAssertEqual(SelfReportRevealRule.timelineDates(now: date("2026-12-08", hour: 10), hasProjection: false, calendar: cal),
+                       [date("2026-12-08", hour: 10)])
+    }
+
     // MARK: store decode
 
     func testOldAndPartialStoresDecode() throws {

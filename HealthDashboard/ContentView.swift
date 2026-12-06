@@ -964,7 +964,7 @@ DashboardCard(
         SharedStore.saveWidgetProjection(WidgetProjection.make(
             readiness: readiness, snapshot: snapshot, history: history,
             divergenceReason: DivergenceReason.make(result: readiness, manual: manual),
-            todayRevealed: !SelfReportGate.isWithheld(now: Date(), reports: SelfReportStore.load())))
+            todayRevealed: SelfReportGate.todayRevealedState(now: Date(), reports: SelfReportStore.load())))
 
         WidgetCenter.shared.reloadTimelines(ofKind: "HealthDashboardWidget")
     }

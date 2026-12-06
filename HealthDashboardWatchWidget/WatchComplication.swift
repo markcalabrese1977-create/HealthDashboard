@@ -35,8 +35,11 @@ struct ReadinessComplicationProvider: TimelineProvider {
         // asynchronously via WatchConnectivity whenever a refresh completes (which
         // reloads this widget's timeline directly). This policy just tells WidgetKit
         // a reasonable fallback point to ask for a redraw if no push has happened by then.
+        // Plus an entry at the self-report gate hour (04:00), so the withheld state flips without a push.
+        let gate = ReadinessComplicationEntry(date: SelfReportRevealRule.nextGateStart(after: entry.date),
+                                              payload: entry.payload)
         let timeline = Timeline(
-            entries: [entry],
+            entries: [entry, gate],
             policy: .after(Date().addingTimeInterval(12 * 60 * 60))
         )
         completion(timeline)
@@ -50,22 +53,23 @@ struct WatchComplicationEntryView: View {
     var body: some View {
         switch family {
         case .accessoryCircular:
-            CircularComplicationView(payload: entry.payload)
+            CircularComplicationView(payload: entry.payload, at: entry.date)
         case .accessoryRectangular:
-            RectangularComplicationView(payload: entry.payload)
+            RectangularComplicationView(payload: entry.payload, at: entry.date)
         default:
-            RectangularComplicationView(payload: entry.payload)
+            RectangularComplicationView(payload: entry.payload, at: entry.date)
         }
     }
 }
 
 private struct CircularComplicationView: View {
     let payload: WatchPayload?
+    let at: Date
 
     private var status: ReadinessStatus { payload?.result.truth ?? .yellow }
     private var score: Int { payload?.result.totalScore ?? 0 }
 
-    private var withheld: Bool { payload?.todayRevealed == false }   // self-report gate (S1)
+    private var withheld: Bool { SelfReportRevealRule.isWithheld(todayRevealed: payload?.todayRevealed, at: at) }   // self-report gate (S1)
 
     var body: some View {
         ZStack {
@@ -89,11 +93,12 @@ private struct CircularComplicationView: View {
 
 private struct RectangularComplicationView: View {
     let payload: WatchPayload?
+    let at: Date
 
     private var status: ReadinessStatus { payload?.result.truth ?? .yellow }
     private var score: Int { payload?.result.totalScore ?? 0 }
 
-    private var withheld: Bool { payload?.todayRevealed == false }   // self-report gate (S1)
+    private var withheld: Bool { SelfReportRevealRule.isWithheld(todayRevealed: payload?.todayRevealed, at: at) }   // self-report gate (S1)
 
     var body: some View {
         if withheld {

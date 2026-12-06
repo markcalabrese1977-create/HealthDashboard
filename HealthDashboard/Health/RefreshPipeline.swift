@@ -43,7 +43,8 @@ final class RefreshPipeline {
         /// Returns whether the payload was actually handed to WatchConnectivity.
         var sendWatch: (WatchPayload) -> Bool
         var reloadTimelines: () -> Void
-        /// Self-report gate (S1): whether today's verdict may be shown. Display only; the engine runs either way.
+        /// Self-report gate (S1): the true rated state for today (false whenever unrated, at any hour); the
+        /// 04:00 night guard is applied at render time. Display only; the engine runs either way.
         var todayRevealed: (Date) -> Bool = { _ in true }
         /// No run has happened yet this launch: flip the reveal state on the stored projection instead.
         var restampStoredProjection: (Bool) -> Void = { _ in }
@@ -66,7 +67,7 @@ final class RefreshPipeline {
             saveProjection: { SharedStore.saveWidgetProjection($0) },
             sendWatch: { WatchSessionManager.shared.send($0) },
             reloadTimelines: { WidgetCenter.shared.reloadTimelines(ofKind: "HealthDashboardWidget") },
-            todayRevealed: { !SelfReportGate.isWithheld(now: $0, reports: SelfReportStore.load()) },
+            todayRevealed: { SelfReportGate.todayRevealedState(now: $0, reports: SelfReportStore.load()) },
             restampStoredProjection: { revealed in
                 guard let stored = SharedStore.loadWidgetProjection() else { return }
                 SharedStore.saveWidgetProjection(stored.with(todayRevealed: revealed))

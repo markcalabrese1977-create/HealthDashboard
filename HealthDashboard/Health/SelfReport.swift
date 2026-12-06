@@ -61,7 +61,7 @@ enum SelfReportMatch {
 enum SelfReportGate {
     /// Local hour at which the morning gate starts. From local midnight until this hour nothing is withheld
     /// and no morning rating is accepted for the new day.
-    static let selfReportGateStartHour = 4
+    static let selfReportGateStartHour = SelfReportRevealRule.selfReportGateStartHour
 
     static func dayISO(_ date: Date, calendar: Calendar = .current) -> String {
         WidgetFreshness.dayISO(date, calendar: calendar)
@@ -83,7 +83,13 @@ enum SelfReportGate {
     }
 
     static func isNightWindow(_ now: Date, calendar: Calendar = .current) -> Bool {
-        calendar.component(.hour, from: now) < selfReportGateStartHour
+        SelfReportRevealRule.isNightWindow(now, calendar: calendar)
+    }
+
+    /// The state the widget projection and Watch payload carry as `todayRevealed`: the TRUE rated state
+    /// (false whenever today is unrated, at any hour). The night guard is applied at render time instead.
+    static func todayRevealedState(now: Date, reports: [String: DailySelfReport], calendar: Calendar = .current) -> Bool {
+        reports[dayISO(now, calendar: calendar)]?.morningReadiness != nil
     }
 
     /// True when today's verdict and values must not be shown: past the night window, no morning entry.

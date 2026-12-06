@@ -72,6 +72,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-30 [unassigned] Disagreement scoreboard: counts with n, outcome bias labelled (a rating made before the verdict is not independent of how the day went).
 - F-31 [unassigned] Rate the morning question from the Watch.
 - F-32 [unassigned] The self-report store (health.selfReport.v1) has no backup and no export.
+- F-33 [unassigned] Trends card hides body-trend rows while the self-rating gate is up.
 
 ## Decisions
 
