@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import WidgetKit
 
@@ -8,6 +9,10 @@ struct ContentView: View {
     @State private var history: [DailyHealthPoint] = SharedStore.loadHistory()
     @State private var manual = SharedStore.loadManual()
     @State private var warmRoom = SharedStore.nightContextTags().contains(.warmRoom)
+    // Self-report gate (S1): today's verdict and values are withheld until the morning question is answered.
+    @State private var selfReports = SelfReportStore.load()
+    @State private var gateWithheld = SelfReportGate.isWithheld(now: Date(), reports: SelfReportStore.load())
+    @State private var revealLine: String? = nil
     @State private var showActionDialog = false
 
     // DXA (manual snapshots)
@@ -275,7 +280,9 @@ struct ContentView: View {
                 VStack(spacing: 14) {
                     header
 
-                    DashboardCard(
+                    if gateWithheld { SelfReportPlaceholderCard() }
+                    if !gateWithheld {
+DashboardCard(
                         title: "Readiness",
                         trailing: AnyView(EmptyView())
                     ) {
@@ -315,6 +322,12 @@ struct ContentView: View {
                             Text(readinessPresentation.confidenceLine)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
+
+                            if let revealLine {
+                                Text(revealLine)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
 
                             if !readiness.drivers.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
@@ -409,6 +422,11 @@ struct ContentView: View {
                                             SharedStore.setNightContextTag(.warmRoom, on: $0)
                                         }
                                     ))
+
+                                    SessionRatingControl(reports: selfReports) { dateISO, rating in
+                                        SelfReportStore.setSession(rating, dateISO: dateISO)
+                                        refreshSelfReport()
+                                    }
                                 }
                                 .padding(.top, 6)
                             } label: {
@@ -417,12 +435,14 @@ struct ContentView: View {
                             }
                         }
                     }
+}
 
-                    if let summary = weeklySummary {
+                    if !gateWithheld, let summary = weeklySummary {
                                             WeeklySummaryCard(summary: summary)
                                         }
 
-                                        DashboardCard(
+                                        if !gateWithheld {
+DashboardCard(
                                             title: "Recovery Signals",
                                             trailing: AnyView(
                                                 Text("Latest / overnight")
@@ -630,8 +650,10 @@ struct ContentView: View {
                             }
                         }
                     }
+}
 
-                    DashboardCard(
+                    if !gateWithheld {
+DashboardCard(
                         title: "Load Signals",
                         trailing: AnyView(
                             Button { Task { await backfill7Days(source: .userTap) } } label: {
@@ -685,6 +707,7 @@ struct ContentView: View {
                                 .padding(.top, 6)
                         }
                     }
+}
 
                     DashboardCard(
                                             title: "Body",
@@ -796,7 +819,8 @@ struct ContentView: View {
                         }
                     }
 
-                    DashboardCard(
+                    if !gateWithheld {
+DashboardCard(
                         title: "Trends",
                         trailing: AnyView(
                             Button { Task { await backfill7Days(source: .userTap) } } label: {
@@ -821,6 +845,7 @@ struct ContentView: View {
                                                                                         }
                         }
                     }
+}
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
@@ -850,9 +875,15 @@ struct ContentView: View {
                     history: history
                 )
                 refreshWeeklySummary()
+                refreshSelfReport()
             }
-            .onChange(of: history) { _, _ in refreshWeeklySummary() }
-            .onChange(of: readiness.truth) { _, _ in refreshWeeklySummary() }   // today's live verdict
+            .onChange(of: history) { _, _ in refreshWeeklySummary(); refreshSelfReport() }
+            .onChange(of: readiness.truth) { _, _ in refreshWeeklySummary(); refreshSelfReport() }   // today's live verdict
+            .sheet(isPresented: .constant(gateWithheld)) {
+                SelfRatingSheet(onSelect: submitMorning)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshSelfReport() }
+            .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in refreshSelfReport() }   // the 04:00 gate start
             .sheet(isPresented: $showDXAForm) {
                 DXAFormView(initial: nil) { scan in
                     SharedStore.upsertDXAScan(scan)
@@ -869,6 +900,7 @@ struct ContentView: View {
                 guard newPhase == .active else { return }
                 warmRoom = SharedStore.nightContextTags().contains(.warmRoom)
                 refreshWeeklySummary()   // a new calendar day changes the week window
+                refreshSelfReport()
                 Task { await refreshIfStale(maxAgeSeconds: staleThresholdSeconds, source: .foreground) }
             }
             .task {
@@ -878,6 +910,29 @@ struct ContentView: View {
                 await visibleAutoRefreshLoop()
             }
         }
+    }
+
+    // MARK: - Self-report gate (S1)
+
+    /// Re-reads the store and recomputes the gate and the reveal line. Only assigns when something changed,
+    /// so the per-minute tick does not re-render the dashboard.
+    private func refreshSelfReport() {
+        let reports = SelfReportStore.load()
+        if reports != selfReports { selfReports = reports }
+        let withheld = SelfReportGate.isWithheld(now: Date(), reports: reports)
+        if withheld != gateWithheld { gateWithheld = withheld }
+        let today = SelfReportGate.dayISO(Date())
+        // The dashboard verdict is paired only once today's fetch has landed (cached history can end yesterday).
+        let truths = history.last?.dayISO == today
+            ? SelfReportReveal.truths(for: today, log: SharedStore.loadVerdictLog()) : nil
+        let line = SelfReportReveal.line(report: reports[today], truths: truths)
+        if line != revealLine { revealLine = line }
+    }
+
+    private func submitMorning(_ m: MorningReadiness) {
+        let stored = SelfReportStore.setMorning(m)
+        refreshSelfReport()
+        if stored { RefreshPipeline.shared.republishSelfReport() }
     }
 
     private var header: some View {
@@ -908,7 +963,8 @@ struct ContentView: View {
 
         SharedStore.saveWidgetProjection(WidgetProjection.make(
             readiness: readiness, snapshot: snapshot, history: history,
-            divergenceReason: DivergenceReason.make(result: readiness, manual: manual)))
+            divergenceReason: DivergenceReason.make(result: readiness, manual: manual),
+            todayRevealed: !SelfReportGate.isWithheld(now: Date(), reports: SelfReportStore.load())))
 
         WidgetCenter.shared.reloadTimelines(ofKind: "HealthDashboardWidget")
     }
@@ -959,6 +1015,7 @@ struct ContentView: View {
         SharedStore.debugDump(tag: "AFTER Backfill 7 Days")
         SharedStore.dumpVerdictLog()
         #if DEBUG
+        SharedStore.dumpSelfReportLog()
         SharedStore.dumpShadowVerdictLog()
         SharedStore.dumpVerdictWriteHistory()
         QueryTiming.dump()

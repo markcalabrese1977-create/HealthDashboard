@@ -19,6 +19,7 @@ Ordered.
 7. **L4 — Apple Health Age:** show Apple's number only if HealthKit exposes it; never build against private symbols. Gate: L4.
 8. **L2 — Strength** (EP e1RM projection, same pattern as mechanicalLoad). Scope not specified.
 9. **L3 — DXA body composition** (surface the existing DXA code as a marker). Scope not specified.
+10. **S1 — self-rating gate (parallel, owner decision).** Morning "how ready do you feel" rating before the verdict is shown, plus a session rating; display and storage only. Gate: Self-report review.
 
 Track L rule: independent markers, no fusion score; do not replicate Apple's Longevity tab.
 
@@ -35,6 +36,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 | L1 merge | L1 | one strap-paired capture verified, else park | 2026-12-20 |
 | L4 | L4 | iOS 27.3 SDK installed | 2027-01-15 |
 | Shadow verdict | — | Decisions entry: adopt or remove | 2027-01-15 |
+| Self-report review | — | 30 rated mornings; decide whether the rating becomes a corroborator | 2027-01-17 |
 
 ## Follow-ups
 
@@ -66,9 +68,14 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-26 [unassigned] EP feat/in-app-guide to main, after the known-failures check.
 - F-27 [R1] A DEBUG replay (`SharedStore.dumpR1Replay()`, once per launch) prints, per stored day, what R1 variants A (as written), B (+ sick within 3 days) and C (B + yellow floor) would have changed; read it before deciding the open R1 questions.
 - F-28 [unassigned] Illness carryover or a third manual state ('under the weather'): 12/05 was green with recovery 0 while the owner was unwell; no measured signal showed it. Decide after the R1 replay.
+- F-29 [unassigned] 14-day feel-vs-dashboard strip (self-report vs displayed verdict per day).
+- F-30 [unassigned] Disagreement scoreboard: counts with n, outcome bias labelled (a rating made before the verdict is not independent of how the day went).
+- F-31 [unassigned] Rate the morning question from the Watch.
+- F-32 [unassigned] The self-report store (health.selfReport.v1) has no backup and no export.
 
 ## Decisions
 
+- 2026-12-06 Self-rating is collected before the verdict is shown and has no scoring effect: the engine, ReadinessTuning and DailyVerdictRecord never read it; only the display of today's verdict and values is withheld until it is answered or skipped.
 - 2026-12-06 R0 built and merged into device-test: named constants (cf84943), baselines on ReadinessResult (1ab384d), per-signal scores on DailyVerdictRecord (a9f2cde). Parity golden byte-identical; MetricBands engine-line comment refreshed. Device check pending.
 - 2026-12-06 CLAUDE.md carries the methodology invariants as live rules; the plan no longer restates them.
 - 2026-12-06 Engine modification hold retired; no longer observed. Per-item exit gates and parity goldens govern.

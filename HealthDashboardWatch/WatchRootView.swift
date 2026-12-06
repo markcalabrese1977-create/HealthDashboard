@@ -6,15 +6,21 @@ struct WatchRootView: View {
     var body: some View {
         Group {
             if let payload = receiver.payload {
-                TabView {
-                    VerdictTab(payload: payload)
-                        .tag(0)
+                if payload.todayRevealed == false {
+                    // Self-report gate (S1): no verdict or values until today is rated on the iPhone.
+                    RateOnPhonePlaceholder()
+                        .containerBackground(.black, for: .tabView)
+                } else {
+                    TabView {
+                        VerdictTab(payload: payload)
+                            .tag(0)
 
-                    SignalsTab(payload: payload)
-                        .tag(1)
+                        SignalsTab(payload: payload)
+                            .tag(1)
+                    }
+                    .tabViewStyle(.page)
+                    .containerBackground(.black, for: .tabView)
                 }
-                .tabViewStyle(.page)
-                .containerBackground(.black, for: .tabView)
             } else {
                 NoDataPlaceholder()
                     .containerBackground(.black, for: .tabView)
@@ -304,6 +310,24 @@ private struct DeltaBadge: View {
                 Capsule()
                     .fill(color.opacity(0.18))
             )
+    }
+}
+
+// MARK: - Withheld placeholder (today not yet rated on the iPhone)
+
+private struct RateOnPhonePlaceholder: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "iphone")
+                .font(.system(size: 32))
+                .foregroundStyle(.secondary)
+
+            Text("Rate on iPhone to reveal")
+                .font(.footnote.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
     }
 }
 

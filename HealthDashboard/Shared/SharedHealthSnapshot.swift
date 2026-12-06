@@ -790,9 +790,21 @@ struct WidgetProjection: Codable, Equatable {
     // before this field existed, which decode it as nil).
     var divergenceReason: DivergenceReason? = nil
 
+    /// Self-report gate (S1). false = today has not been rated or skipped on the phone, so the widget shows
+    /// a neutral "Rate on iPhone to reveal" state instead of the verdict and values. nil (projections
+    /// written before this field existed) and true both mean revealed.
+    var todayRevealed: Bool? = nil
+
+    /// A copy with the reveal state changed (used when a rating lands between refreshes).
+    func with(todayRevealed: Bool?) -> WidgetProjection {
+        var c = self
+        c.todayRevealed = todayRevealed
+        return c
+    }
+
     /// The one place a projection is built, so every writer stamps the verdict day.
     static func make(readiness: ReadinessResult, snapshot: SharedHealthSnapshot, history: [DailyHealthPoint],
-                     divergenceReason: DivergenceReason? = nil) -> WidgetProjection {
+                     divergenceReason: DivergenceReason? = nil, todayRevealed: Bool? = nil) -> WidgetProjection {
         WidgetProjection(
             truth: readiness.truth,
             flagCount: readiness.flags.count,
@@ -805,7 +817,8 @@ struct WidgetProjection: Codable, Equatable {
             sleepSeries: DaySeries.aligned(history, days: 28) { $0.sleepHours },
             updatedAt: snapshot.updatedAt,
             verdictDayISO: history.last?.dayISO,
-            divergenceReason: divergenceReason
+            divergenceReason: divergenceReason,
+            todayRevealed: todayRevealed
         )
     }
 }

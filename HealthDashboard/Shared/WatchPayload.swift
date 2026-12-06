@@ -12,4 +12,7 @@ struct WatchPayload: Codable {
     var updatedAt: Date
     /// Why the verdict colour differs from the recommended action (nil = they agree, or an older payload).
     var divergenceReason: DivergenceReason? = nil
+    /// Self-report gate (S1). false = today is not yet rated on the phone: show a neutral state, not the
+    /// verdict or values. nil (older payloads) and true both mean revealed.
+    var todayRevealed: Bool? = nil
 }

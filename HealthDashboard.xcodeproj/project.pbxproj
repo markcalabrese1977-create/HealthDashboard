@@ -147,6 +147,8 @@
 				Health/ReadinessEngine.swift,
 				Health/ReadinessTuning.swift,
 				Health/R1Replay.swift,
+				Health/SelfReport.swift,
+				Health/SelfReportViews.swift,
 				Health/WeeklySummaryView.swift,
 				Shared/BodyMeasurementsUI.swift,
 				Shared/DashboardCard.swift,
