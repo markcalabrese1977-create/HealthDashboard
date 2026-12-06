@@ -8,6 +8,14 @@ final class WeeklyToneWatchTests: XCTestCase {
         WeeklySummary.MetricWeek(title: title, thisWeekAvg: this, priorWeekAvg: prior, unit: "", higherIsBetter: true, formatDigits: 0)
     }
 
+    func testEfficiencyDeltaIsPercentagePointsButTheValueStaysPercent() {
+        let eff = WeeklySummary.MetricWeek(title: "Sleep Eff", thisWeekAvg: 94, priorWeekAvg: 91, unit: "%", higherIsBetter: true, formatDigits: 0)
+        XCTAssertEqual(eff.deltaUnit, "pp")
+        XCTAssertEqual(eff.unit, "%", "the weekly value is still a percentage")
+        let hrv = WeeklySummary.MetricWeek(title: "HRV", thisWeekAvg: 30, priorWeekAvg: 29, unit: "ms", higherIsBetter: true, formatDigits: 0)
+        XCTAssertEqual(hrv.deltaUnit, "ms")
+    }
+
     func testRHRBand() {
         XCTAssertEqual(week("Resting HR", this: 62, prior: 60).tone, .neutral, "exactly 2 bpm is inside the band")
         XCTAssertEqual(week("Resting HR", this: 62.1, prior: 60).tone, .unfavorable)

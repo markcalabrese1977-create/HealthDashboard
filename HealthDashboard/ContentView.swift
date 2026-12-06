@@ -906,7 +906,9 @@ struct ContentView: View {
         reeval.sleepQuality = readiness.sleepQuality
         readiness = reeval
 
-        SharedStore.saveWidgetProjection(WidgetProjection.make(readiness: readiness, snapshot: snapshot, history: history))
+        SharedStore.saveWidgetProjection(WidgetProjection.make(
+            readiness: readiness, snapshot: snapshot, history: history,
+            divergenceReason: DivergenceReason.make(result: readiness, manual: manual)))
 
         WidgetCenter.shared.reloadTimelines(ofKind: "HealthDashboardWidget")
     }

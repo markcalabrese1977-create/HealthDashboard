@@ -10,4 +10,6 @@ struct WatchPayload: Codable {
     var result: ReadinessResult
     var last7Days: [DailyHealthPoint]   // most-recent first
     var updatedAt: Date
+    /// Why the verdict colour differs from the recommended action (nil = they agree, or an older payload).
+    var divergenceReason: DivergenceReason? = nil
 }

@@ -118,9 +118,11 @@ final class RefreshPipeline {
         var readiness = deps.evaluate(points, manual)
         deps.attachSleepQuality(&readiness, points, source)
 
-        deps.saveProjection(WidgetProjection.make(readiness: readiness, snapshot: snapshot, history: points))
+        let divergence = DivergenceReason.make(result: readiness, manual: manual)
+        deps.saveProjection(WidgetProjection.make(readiness: readiness, snapshot: snapshot, history: points,
+                                                  divergenceReason: divergence))
 
-        sendWatchIfChanged(readiness: readiness, points: points, now: now)
+        sendWatchIfChanged(readiness: readiness, divergence: divergence, points: points, now: now)
         deps.reloadTimelines()
 
         let result = Result(generation: generation, points: points, snapshot: snapshot, readiness: readiness)
@@ -132,15 +134,16 @@ final class RefreshPipeline {
     private struct WatchContent: Codable {
         let result: ReadinessResult
         let last7Days: [DailyHealthPoint]
+        let divergenceReason: DivergenceReason?
     }
 
-    private func sendWatchIfChanged(readiness: ReadinessResult, points: [DailyHealthPoint], now: Date) {
+    private func sendWatchIfChanged(readiness: ReadinessResult, divergence: DivergenceReason?, points: [DailyHealthPoint], now: Date) {
         let last7 = Array(points.suffix(7).reversed())
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let content = try? encoder.encode(WatchContent(result: readiness, last7Days: last7))
+        let content = try? encoder.encode(WatchContent(result: readiness, last7Days: last7, divergenceReason: divergence))
         if let content, content == lastSentWatchContent { return }
-        let sent = deps.sendWatch(WatchPayload(result: readiness, last7Days: last7, updatedAt: now))
+        let sent = deps.sendWatch(WatchPayload(result: readiness, last7Days: last7, updatedAt: now, divergenceReason: divergence))
         if sent { lastSentWatchContent = content }
     }
 }

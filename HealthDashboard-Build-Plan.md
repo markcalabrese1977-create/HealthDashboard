@@ -192,7 +192,8 @@ Display it as Apple's number **if** HealthKit exposes it. **Status: not verified
 
 ### Follow-ups
 
-- **`ui-consistency` commit 8 (queued, after the owner's device check; in scope for this branch, not Phase 8):** `divergenceReason` (nil unless `truth != action`; "Sick reported" / "Pain reported (N/10)" / "Held from yesterday") plus a `WatchPayload` field, with tests driven through `evaluate()`.
+- **`ui-consistency` commit 8 (done, 7709bea):** `DivergenceReason` (nil unless `truth != action`; "Sick reported" / "Pain reported (N/10)" / "Held from yesterday"; sick wins) on `WatchPayload` and `WidgetProjection`, shown as a Watch caption and a medium-widget pill suffix ("Yellow · Held"); small widget unchanged. Tests driven through `evaluate()`. The medium fit is Inferred from the layout, not yet seen on device.
+- **`refresh-pipeline` (af249ce, PR 1 still held):** `RunMarkers` begin/finish are now serialised; concurrent observer callbacks could write a finished marker back and the dump listed completed runs as "started, never finished". **Open (design held for the owner's go):** `workoutHR` is not covered by narrow3 (one HR query per workout in the 28-day window, 37-38 per fetch). Proposal: cache per-workout avg/peak HR keyed by workout UUID, refetch only workouts from the last 3 days; cache HR summaries, not TRIMP (TRIMP depends on that day's resting HR and the pinned maxHR).
 
 - Refresh note shows the last user-tap time and can disagree with 'As of' after auto/foreground refreshes; update it on any successful refresh or auto-hide after ~60 s.
 - **UI audit follow-ups (2026-12-05, branch `ui-consistency`; deliberately left out of that branch):**
