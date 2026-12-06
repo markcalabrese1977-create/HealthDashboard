@@ -34,6 +34,16 @@ nonisolated enum DaySeries {
         aligned(dayISOs: points.map(\.dayISO), values: points.map(value), days: n)
     }
 
+    /// The ISO day `offset` days from `iso` (negative = earlier); nil if malformed.
+    static func dayISO(offset: Int, from iso: String) -> String? {
+        guard let i = dayIndex(iso) else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date(timeIntervalSince1970: Double(i + offset) * 86_400))
+    }
+
     /// "28 days · Nov 8–Dec 5", for a visible chart caption.
     static func caption(days n: Int, endISO: String?) -> String {
         guard let endISO, let end = dayIndex(endISO) else { return "\(n) days" }

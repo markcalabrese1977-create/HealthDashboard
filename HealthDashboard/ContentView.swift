@@ -176,150 +176,87 @@ struct ContentView: View {
         return latestWaist - baseWaist
     }
 
-    // MARK: - Trends (7-day window)
+    // MARK: - Trends (7 calendar days; avg/range over the 7 days before the latest day)
     private var trendSummaries: [TrendSummary] {
-        let last7 = Array(history.suffix(7))
-
-        func median(_ xs: [Double]) -> Double? {
-            let s = xs.sorted()
-            guard !s.isEmpty else { return nil }
-            if s.count % 2 == 1 { return s[s.count / 2] }
-            return (s[s.count / 2 - 1] + s[s.count / 2]) / 2.0
-        }
+        let isos = history.map(\.dayISO)
+        let lastISO = history.last?.dayISO
 
         func make(
             title: String,
             unit: String,
             systemImage: String,
-            betterDirection: TrendSummary.BetterDirection,
+            signal: MetricSignal? = nil,
             values: [Double?]
         ) -> TrendSummary {
-            let nums = values.compactMap { $0 }
-            let avg = nums.isEmpty ? nil : nums.reduce(0, +) / Double(nums.count)
-            let mn = nums.min()
-            let mx = nums.max()
-
-            let nowIndex = values.lastIndex(where: { $0 != nil })
-            let nowValue = nowIndex.flatMap { values[$0] }
-
-            let baselineNums: [Double] = {
-                guard let nowIndex, nowIndex > 0 else { return values.compactMap { $0 } }
-                return Array(values.prefix(nowIndex)).compactMap { $0 }
-            }()
-            let baseline = median(baselineNums)
-            let delta = (nowValue != nil && baseline != nil) ? (nowValue! - baseline!) : nil
-
-            let nowDayISO: String? = {
-                guard let nowIndex, nowIndex < last7.count else { return nil }
-                return last7[nowIndex].dayISO
-            }()
-
+            let w = TrendWindow.make(dayISOs: isos, values: values)
+            let nowDayISO: String? = w.latestIndex.flatMap { i in
+                lastISO.flatMap { DaySeries.dayISO(offset: i - 6, from: $0) }
+            }
+            let span = signal.flatMap { MetricBands.chartSpan($0, reference: hdMedian(w.slots.compactMap { $0 })) }
             return TrendSummary(
-                title: title,
-                unit: unit,
-                systemImage: systemImage,
-                values: values,
-                betterDirection: betterDirection,
-                avg: avg,
-                min: mn,
-                max: mx,
-                nowValue: nowValue,
-                nowIndex: nowIndex,
-                nowDayISO: nowDayISO,
-                baselineMedian: baseline,
-                deltaVsBaseline: delta
+                title: title, unit: unit, systemImage: systemImage,
+                values: w.slots, minSpan: span,
+                avg: w.avg, min: w.min, max: w.max, n: w.n,
+                nowValue: w.latest, nowIndex: w.latestIndex, nowDayISO: nowDayISO,
+                windowCaption: DaySeries.caption(days: 7, endISO: lastISO)
             )
         }
 
-        let rhrVals   = last7.map { $0.restingHR }
-        let hrvVals   = last7.map { $0.hrvMS }
-        let sleepVals = last7.map { $0.sleepHours }
-
         var out: [TrendSummary] = [
-                    make(title: "Resting HR", unit: "bpm", systemImage: "heart.fill",         betterDirection: .lower,  values: rhrVals),
-                    make(title: "HRV",        unit: "ms",  systemImage: "waveform.path.ecg", betterDirection: .higher, values: hrvVals),
-                    make(title: "Sleep",      unit: "h",   systemImage: "bed.double.fill",   betterDirection: .higher, values: sleepVals)
-                ]
-                out[0].metric = .rhr
-                out[1].metric = .hrv
-                out[2].metric = .sleep
+            make(title: "Resting HR", unit: "bpm", systemImage: "heart.fill",         signal: .rhr,   values: history.map { $0.restingHR }),
+            make(title: "HRV",        unit: "ms",  systemImage: "waveform.path.ecg", signal: .hrv,   values: history.map { $0.hrvMS }),
+            make(title: "Sleep",      unit: "h",   systemImage: "bed.double.fill",   signal: .sleep, values: history.map { $0.sleepHours })
+        ]
+        out[0].metric = .rhr
+        out[1].metric = .hrv
+        out[2].metric = .sleep
 
-        let wtAbsVals = last7.map { $0.wristTempDeltaC }
-                if wtAbsVals.contains(where: { $0 != nil }) {
-                    // Convert absolute °C to per-day delta vs rolling baseline median
-                    // so Trends shows the same signal as the Recovery Signals tile
-                    let wtDeltaVals: [Double?] = wtAbsVals.enumerated().map { (i, val) in
-                        guard val != nil else { return nil }
-                        let priorVals = wtAbsVals.prefix(i).compactMap { $0 }
-                        guard priorVals.count >= 3, let base = median(priorVals) else { return nil }
-                        return val! - base
-                    }
-                    if wtDeltaVals.contains(where: { $0 != nil }) {
-                                            out.append(make(title: "Wrist Temp Δ", unit: "°C", systemImage: "thermometer", betterDirection: .lower, values: wtDeltaVals))
-                                            out[out.count - 1].metric = .wristTemp
-                                        }
-                }
+        // Absolute °C, as stored; the deviation lives on the tile and detail hero. No delta here.
+        let wtVals = history.map { $0.wristTempDeltaC }
+        if wtVals.contains(where: { $0 != nil }) {
+            out.append(make(title: "Wrist Temp", unit: "°C", systemImage: "thermometer", signal: .wristTemp, values: wtVals))
+            out[out.count - 1].metric = .wristTemp
+        }
 
-        let rrVals = last7.map { $0.respiratoryRate }
-        let spo2Vals = last7.map { $0.spo2Pct }
+        let rrVals = history.map { $0.respiratoryRate }
+        let spo2Vals = history.map { $0.spo2Pct }
         if rrVals.contains(where: { $0 != nil }) {
-                    out.append(make(title: "Resp Rate", unit: "br/min", systemImage: "lungs.fill", betterDirection: .lower, values: rrVals))
-                    out[out.count - 1].metric = .respRate
-                }
+            out.append(make(title: "Resp Rate", unit: "br/min", systemImage: "lungs.fill", signal: .respRate, values: rrVals))
+            out[out.count - 1].metric = .respRate
+        }
         if spo2Vals.contains(where: { $0 != nil }) {
-                    out.append(make(title: "SpO2", unit: "%", systemImage: "drop.fill", betterDirection: .higher, values: spo2Vals))
-                    out[out.count - 1].metric = .spo2
-                }
-
-        let stepsVals = last7.map { $0.steps }
-        let energyVals = last7.map { $0.activeEnergyKcal }
-        let exerciseVals = last7.map { $0.exerciseMinutes }
-        let standVals = last7.map { $0.standHours }
-
-        if stepsVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Steps", unit: "", systemImage: "figure.walk", betterDirection: .neutral, values: stepsVals))
-        }
-        if energyVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Active Energy", unit: "kcal", systemImage: "flame.fill", betterDirection: .neutral, values: energyVals))
-        }
-        if exerciseVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Exercise", unit: "min", systemImage: "figure.run", betterDirection: .neutral, values: exerciseVals))
-        }
-        if standVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Stand", unit: "h", systemImage: "figure.stand", betterDirection: .neutral, values: standVals))
+            out.append(make(title: "SpO2", unit: "%", systemImage: "drop.fill", signal: .spo2, values: spo2Vals))
+            out[out.count - 1].metric = .spo2
         }
 
-        let workoutCountVals = last7.map { $0.workoutCount }
-        let workoutMinVals = last7.map { $0.workoutMinutes }
-        let workoutEnergyVals = last7.map { $0.workoutEnergyKcal }
-
-        if workoutCountVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Workouts", unit: "", systemImage: "dumbbell.fill", betterDirection: .neutral, values: workoutCountVals))
+        func add(_ title: String, _ unit: String, _ icon: String, _ vals: [Double?]) {
+            if vals.contains(where: { $0 != nil }) {
+                out.append(make(title: title, unit: unit, systemImage: icon, values: vals))
+            }
         }
-        if workoutMinVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Workout Time", unit: "min", systemImage: "stopwatch.fill", betterDirection: .neutral, values: workoutMinVals))
-        }
-        if workoutEnergyVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Workout Energy", unit: "kcal", systemImage: "bolt.fill", betterDirection: .neutral, values: workoutEnergyVals))
-        }
+        add("Steps", "", "figure.walk", history.map { $0.steps })
+        add("Active Energy", "kcal", "flame.fill", history.map { $0.activeEnergyKcal })
+        add("Exercise", "min", "figure.run", history.map { $0.exerciseMinutes })
+        add("Stand", "h", "figure.stand", history.map { $0.standHours })
+        add("Workouts", "", "dumbbell.fill", history.map { $0.workoutCount })
+        add("Workout Time", "min", "stopwatch.fill", history.map { $0.workoutMinutes })
+        add("Workout Energy", "kcal", "bolt.fill", history.map { $0.workoutEnergyKcal })
 
-        let wVals  = last7.map { $0.bodyWeightLb }
-        let bfVals = last7.map { $0.bodyFatPct }
-        let lmVals = last7.map { $0.leanMassLb }
-
+        let wVals  = history.map { $0.bodyWeightLb }
+        let bfVals = history.map { $0.bodyFatPct }
+        let lmVals = history.map { $0.leanMassLb }
         if wVals.contains(where: { $0 != nil }) {
-                    out.append(make(title: "Weight", unit: "lb", systemImage: "scalemass", betterDirection: .lower, values: wVals))
-                    out[out.count - 1].metric = nil
-                    out[out.count - 1].bodyMetric = .weight
-                }
-                if bfVals.contains(where: { $0 != nil }) {
-                    out.append(make(title: "Body Fat", unit: "%", systemImage: "percent", betterDirection: .lower, values: bfVals))
-                    out[out.count - 1].bodyMetric = .bodyFat
-                }
-                if lmVals.contains(where: { $0 != nil }) {
-                    out.append(make(title: "Lean Mass", unit: "lb", systemImage: "figure.strengthtraining.traditional", betterDirection: .higher, values: lmVals))
-                    out[out.count - 1].bodyMetric = .leanMass
-                }
+            out.append(make(title: "Weight", unit: "lb", systemImage: "scalemass", values: wVals))
+            out[out.count - 1].bodyMetric = .weight
+        }
+        if bfVals.contains(where: { $0 != nil }) {
+            out.append(make(title: "Body Fat", unit: "%", systemImage: "percent", values: bfVals))
+            out[out.count - 1].bodyMetric = .bodyFat
+        }
+        if lmVals.contains(where: { $0 != nil }) {
+            out.append(make(title: "Lean Mass", unit: "lb", systemImage: "figure.strengthtraining.traditional", values: lmVals))
+            out[out.count - 1].bodyMetric = .leanMass
+        }
 
         return out
     }
@@ -864,7 +801,7 @@ struct ContentView: View {
                                                         collapsible: true
                                                     ) {
                                                         VStack(alignment: .leading, spacing: 10) {
-                                                            Text("Latest value vs median of prior available days · 7-day window")
+                                                            Text("Latest value · average and range over the 7 days before it (n shown)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
 
@@ -1089,23 +1026,21 @@ fileprivate struct TrendSummary: Identifiable {
     let title: String
     let unit: String
     let systemImage: String
-    let values: [Double?]
+    let values: [Double?]           // 7 calendar-day slots ending at the latest history day
+    let minSpan: Double?
     var metric: HealthMetric? = nil
     var bodyMetric: BodyMetric? = nil
 
-    enum BetterDirection { case higher, lower, neutral }
-    let betterDirection: BetterDirection
-
+    // Over the 7 days before the latest day: the latest day may be partial and is never compared.
     let avg: Double?
     let min: Double?
     let max: Double?
+    let n: Int
 
     let nowValue: Double?
     let nowIndex: Int?
     let nowDayISO: String?
-
-    let baselineMedian: Double?
-    let deltaVsBaseline: Double?
+    let windowCaption: String
 }
 
 fileprivate func fmt(_ v: Double?, digits: Int, unit: String) -> String {
@@ -1130,8 +1065,10 @@ fileprivate struct HDTrendRow: View {
     var onTap: ((HealthMetric) -> Void)? = nil
     var onBodyTap: ((BodyMetric) -> Void)? = nil
 
+    /// The latest point is the current wall-clock day, so a daily total is still accumulating.
     private var isLatestPointToday: Bool {
         summary.nowIndex == summary.values.count - 1
+            && !DayCompleteness.isComplete(dayISO: summary.nowDayISO)
     }
 
     private var nowLabel: String {
@@ -1139,7 +1076,7 @@ fileprivate struct HDTrendRow: View {
         case "Steps", "Active Energy", "Exercise", "Stand", "Workouts", "Workout Time", "Workout Energy":
             return isLatestPointToday ? "Today so far" : "Latest day"
 
-        case "HRV", "Sleep", "Wrist Temp Δ", "Resp Rate", "SpO2":
+        case "HRV", "Sleep", "Wrist Temp", "Resp Rate", "SpO2":
             return "Latest overnight"
 
         case "Weight":
@@ -1162,6 +1099,8 @@ fileprivate struct HDTrendRow: View {
             return 0
         case "Resting HR", "HRV":
             return 0
+        case "Wrist Temp":
+            return 2
         default:
             return 1
         }
@@ -1179,15 +1118,6 @@ fileprivate struct HDTrendRow: View {
 
         let value = String(format: "%.\(digits)f", v)
         return value + (unit.isEmpty ? "" : " \(unit)")
-    }
-
-    private var deltaColor: Color {
-        guard let d = summary.deltaVsBaseline else { return .secondary }
-        switch summary.betterDirection {
-        case .higher:  return d >= 0 ? .green : .secondary
-        case .lower:   return d <= 0 ? .green : .secondary
-        case .neutral: return .secondary
-        }
     }
 
     private func fmtDay(_ iso: String?) -> String {
@@ -1211,10 +1141,20 @@ fileprivate struct HDTrendRow: View {
 
                 Spacer()
 
-                HDTrendSparkline(values: summary.values)
+                HDTrendSparkline(
+                    values: summary.values,
+                    minSpan: summary.minSpan,
+                    accessibilityLabel: DaySeries.accessibilityLabel(
+                        name: summary.title, days: summary.values.count,
+                        latest: summary.nowValue.map { fmtTrendValue($0, digits: digits, unit: summary.unit, title: summary.title) })
+                )
                     .frame(width: 72, height: 28)
                     .opacity(0.85)
             }
+
+            Text(summary.windowCaption)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(nowLabel)
@@ -1239,7 +1179,7 @@ fileprivate struct HDTrendRow: View {
 
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("7d avg")
+                    Text("Prior 7d avg")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
 
@@ -1247,22 +1187,15 @@ fileprivate struct HDTrendRow: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Vs median")
+                    Text("n=\(summary.n) of 7")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-
-                    Text(fmtSignedPlain(summary.deltaVsBaseline, digits: digits, unit: summary.unit))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(deltaColor)
-                        .monospacedDigit()
                 }
 
                 if let lo = summary.min, let hi = summary.max {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Range")
+                        Text("Prior 7d range")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
 
