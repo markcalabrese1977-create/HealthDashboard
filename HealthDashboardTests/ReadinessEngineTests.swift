@@ -383,11 +383,10 @@ final class ReadinessEngineTests: XCTestCase {
         XCTAssertFalse(result.flags.contains("Wrist Temp ↑"), "Wrist temp within ±0.2 must not flag")
     }
 
-    func testSleepAboveBaselinePlusHalfHourEarnsPositiveScore() {
-        // Baseline sleep = 8h. Today = 8.6h (> base + 0.5). sleepScore should be +1.
+    func testSleepAboveBaselineEarnsNoPositiveScore() {
+        // S3: baseline sleep = 8h, today = 8.6h. Long sleep is not rewarded: no Sleep driver at all.
         let result = eval(history(today: point(day: 28, sleep: 8.6, inBed: 9.0)))
-        let d = result.drivers.first(where: { $0.label == "Sleep" })
-        XCTAssertFalse(d?.isNegative ?? true, "Sleep meaningfully above baseline must be a positive driver")
+        XCTAssertNil(result.drivers.first(where: { $0.label == "Sleep" }), "no positive (or any) Sleep driver above need")
     }
 
     func testSleepShortMoreThanOneHourBelow() {
@@ -1310,14 +1309,11 @@ final class ReadinessEngineTests: XCTestCase {
         XCTAssertFalse(rec2.sleepShort1, "6.6 h is within 1.0 h of need")
     }
 
-    func testR3RecoveryNightPromotionComparesToNeedPlusMargin() {
+    func testS3NoRecoveryNightPromotionAboveNeedPlusMargin() {
         clearVerdictLog()
-        let hi = eval(r3History(sleep: 8.6))
-        XCTAssertEqual(r3SleepDriver(hi)?.isNegative, false, "8.6 > 7.5 + 1.0 → +1")
-        XCTAssertEqual(r3SleepDriver(hi)?.impact, 1)
+        XCTAssertNil(r3SleepDriver(eval(r3History(sleep: 8.6))), "S3: 8.6 > 7.5 + 1.0 no longer earns +1")
         clearVerdictLog()
-        let lo = eval(r3History(sleep: 8.4))
-        XCTAssertNil(r3SleepDriver(lo), "8.4 ≤ 8.5 → no +1")
+        XCTAssertNil(r3SleepDriver(eval(r3History(sleep: 8.4))))
     }
 
     func testR3TileDeltaMatchesDriverRowNumberForSameNight() throws {

@@ -85,9 +85,10 @@ final class CanPushWithoutLoadTests: XCTestCase {
         return (r, (rec?.rawTotal ?? 0) - (rec?.rawRecovery ?? 0), recovery)
     }
 
-    // The recovery of the real 10-24 shape: HRV +10% (+1), RHR -3 bpm (+1), sleep above baseline (+1).
+    // Recovery +3: HRV +23% (+2), RHR -3 bpm (+1), sleep 9.0 h scores 0 (S3 removed the +1 long-sleep promotion;
+    // the 10-24 shape had HRV +10% (+1) and relied on it, so HRV is raised to keep the asserted recovery of 3).
     private var recoveryPlus3: Today {
-        var t = Today(); t.hrv = 33; t.rhr = 62; t.sleep = 9.0; t.inBed = 9.7; return t
+        var t = Today(); t.hrv = 37; t.rhr = 62; t.sleep = 9.0; t.inBed = 9.7; return t
     }
 
     private func assertPush(_ r: ReadinessResult, _ full: Bool, _ stripped: Bool,

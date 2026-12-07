@@ -21,6 +21,8 @@ Ordered.
 9. **S1 — self-rating gate (parallel, owner decision).** Morning "how ready do you feel" rating before the verdict is shown, plus a session rating; display and storage only. Gate: Self-report review.
 10. **S2 — session effort from Apple Effort + EP load (parallel, owner decision).** Built on s2-session-effort; display and storage only. Exit: on device, the 2026-12-05 Traditional Strength Training workout (2:16-3:09 PM) shows effort 6, source user, in the self-report dump.
 
+11. **S3 — CPAP-analysis changes (owner decision); install after the R3 device check.** Built on s3. A: remove the +1 long-sleep promotion. B: retire the sleep-efficiency score, keep the measurement. C: SpO2 ingestion. Gate: S3 live review.
+
 Track L rule: independent markers, no fusion score; do not replicate Apple's Longevity tab.
 
 ## Gates
@@ -37,6 +39,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 | evaluate() purity | R0b | stack merged to main | 2026-12-20 |
 | L1 merge | L1 | one strap-paired capture verified, else park | 2026-12-20 |
 | L4 | L4 | iOS 27.3 SDK installed | 2027-01-15 |
+| S3 live review | — | compare signalScores.sleepEff (old rule) with verdicts and morning ratings | 2027-01-17 |
 | Shadow verdict | — | Decisions entry: adopt or remove | 2027-01-15 |
 | Self-report review | — | 30 rated mornings; decide whether the rating becomes a corroborator | 2027-01-17 |
 
@@ -48,7 +51,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-04 [unassigned] Workout avgHR is the unweighted mean of HR samples (dense stretches dominate); changing it means bumping WorkoutHRCache.version.
 - F-05 [R1] wristTempDeltaC stores absolute °C; fix the comment only, never rename (Codable key).
 - F-06 [unassigned] Efficiency 0.08 h gap guard rejects clean Watch nights; should it be source-gated?
-- F-07 [unassigned] driverReason "Above your target" (#12) fires at median + 0.5, not above target; likely true once R3 lands, re-check then.
+- F-07 [unassigned] driverReason "Above your target" (#12) fires at median + 0.5, not above target; moot: S3 removed the promotion and this reason.
 - F-08 [unassigned] Medium widget "Yellow · Held" pill fit is Inferred, not seen on device.
 - F-09 [unassigned] Watch payload not refreshed on a manual sick/pain edit (low).
 - F-10 [unassigned] Training Load: a workout with no HR samples renders as a rest day (low).
@@ -75,9 +78,15 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-31 [unassigned] Rate the morning question from the Watch.
 - F-32 [unassigned] The self-report store (health.selfReport.v1) has no backup and no export.
 - F-33 [unassigned] Trends card hides body-trend rows while the self-rating gate is up.
+- F-42 [unassigned] Big temp spikes cluster on partial-mask nights (10 of 13); myAir data is not available to the app, so no automatic input.
+- F-43 [unassigned] Watch sleep exceeds mask-on time by 2+ h on 40% of nights. Owner confirmed 2026-12-07: this is real unmasked sleep, mostly weekends. No app input planned; R1 covers the wrist-temp side effect.
+- F-44 [unassigned] SpO2 daily value mixes daytime and overnight readings; consider sleep-window only.
+- F-45 [unassigned] SpO2 drop may corroborate temp (13 low-SpO2 nights showed RHR +1.7, HRV -5%); review after 60 days of ingested data.
 
 ## Decisions
 
+- 2026-12-07 +1 long-sleep promotion removed: over 8.5 h is a weekend habit (70% Fri/Sat) with HRV +1.2%. Sleep duration now scores 0 or negative only; the short bands are unchanged. No parity golden changed.
+- 2026-12-07 AHI and mask leak will not be integrated: no relation to any scored signal.
 - 2026-12-07 Session side of the self-report comes from Apple Effort plus EP mechanical load; manual session rating removed at owner's direction.
 - 2026-12-07 R0 device check passed 2026-12-07: two consecutive log days with signalScores, sums verified.
 - 2026-12-07 R3 integrated on r3-integration; install held until after the 2026-12-08 R1 morning reading.

@@ -55,7 +55,7 @@ final class MetricToneTests: XCTestCase {
         XCTAssertEqual(d.baselineValue ?? 0, 25, accuracy: 1e-9)
     }
 
-    // MARK: Sleep (short > 0.5 h vs the fixed 7.5 h need; +1 above need + 1.0)
+    // MARK: Sleep (short > 0.5 h vs the fixed 7.5 h need; no +1 above need, S3)
     func testSleepBandsAgainstFixedNeed() {
         func h(_ today: Double) -> [DailyHealthPoint] {
             F.history(prior: { _, p in p.sleepHours = 8.0 }, today: { $0.sleepHours = today })
@@ -64,11 +64,10 @@ final class MetricToneTests: XCTestCase {
         check("-0.5", h(7.0), driver: "Sleep", tone: t, expect: .neutral)
         check("-0.6", h(6.9), driver: "Sleep", tone: t, expect: .unfavorable)
         check("+1.0", h(8.5), driver: "Sleep", tone: t, expect: .neutral)
-        check("+1.1", h(8.6), driver: "Sleep", tone: t, expect: .favorable)
+        check("+1.1", h(8.6), driver: "Sleep", tone: t, expect: .neutral)   // S3: no promotion, long sleep is neutral
     }
 
     func testSleepBandConstantsMatchEngineTuning() {
-        XCTAssertEqual(MetricBands.sleepAboveHours, ReadinessTuning.sleepRecoveryNightMarginHours)
         XCTAssertEqual(MetricBands.sleepShortHours, ReadinessTuning.sleepNoPenaltyMaxShortHours)
     }
 

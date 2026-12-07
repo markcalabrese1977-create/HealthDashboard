@@ -209,7 +209,7 @@ enum ReadinessEngine {
 
         // TIER 1: High confidence — best-validated signal in the engine
         // PSG-calibrated; duration reliable even when staging is uncertain
-        // Positive scoring active: >0.5h above baseline earns +1
+        // Duration scores 0 or negative only (S3 removed the +1 promotion).
         // Sleep duration score (asleep hours vs target)
         if let cur = today?.sleepHours {
             let short = sleepTarget - cur
@@ -218,10 +218,7 @@ enum ReadinessEngine {
             else if short <= ReadinessTuning.sleepMinus2MaxShortHours { sleepScore = -2 }
             else { sleepScore = -3 }
 
-            // Tier 1 promotion: meaningfully above-average recovery night.
-            if cur > sleepTarget + ReadinessTuning.sleepRecoveryNightMarginHours {
-                sleepScore = 1
-            }
+            // S3: no promotion for long sleep. Over 8.5 h is a weekend habit (70% Fri/Sat) with HRV +1.2%.
 
             if sleepScore < 0 { flags.append("Sleep ↓") }
         }
@@ -796,7 +793,6 @@ enum ReadinessEngine {
             case ("RHR", true):               return "Elevated vs baseline — may reflect fatigue, illness, or strain."
             case ("RHR", false):              return "Below baseline — a positive recovery signal."
             case ("Sleep", true):             return "Short vs target — recovery and performance both take a hit."
-            case ("Sleep", false):            return "Above your target — a strong recovery night."
             case ("Sleep Efficiency", true):  return "Fragmented sleep — even with adequate duration."
             case ("Respiratory Rate", true):  return "Elevated overnight — frequently precedes other symptoms."
             case ("Wrist Temp", true):        return "Above baseline — worth watching for illness or inflammation."

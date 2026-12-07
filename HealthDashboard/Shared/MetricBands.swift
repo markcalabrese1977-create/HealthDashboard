@@ -53,7 +53,6 @@ nonisolated enum MetricBands {
     static let hrvUpFraction = 0.08          // pct > +8% awards +1 (+2 above +20%)
     static let hrvPlausible = 5.0...250.0
     static let sleepShortHours = 0.5         // target - cur > 0.5 deducts
-    static let sleepAboveHours = 1.0         // cur > need + 1.0 awards +1 (R3); literal, pinned to ReadinessTuning by a test
     static let tempUpC = 0.2                 // d > +0.2 deducts when corroborated (R1); a drop is never scored
     static let respUpBrPerMin = 1.0          // d >= +1.0 deducts; a drop is never scored
     static let efficiencyDrop = 0.04         // d < -0.04 deducts; an improvement is never scored
@@ -76,10 +75,9 @@ nonisolated enum MetricBands {
     }
 
     /// `d` = sleep − target, target = the fixed `sleepNeedHours` (R3). The engine deducts when short by more
-    /// than 0.5 h and awards +1 above need + 1.0 h, so tone and score read the same reference and agree.
+    /// than 0.5 h and never awards a positive (S3), so long sleep is neutral here.
     static func tone(sleepDelta d: Double) -> MetricTone {
         if d < -sleepShortHours { return .unfavorable }
-        if d > sleepAboveHours { return .favorable }
         return .neutral
     }
 
