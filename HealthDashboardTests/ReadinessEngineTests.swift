@@ -116,11 +116,15 @@ final class ReadinessEngineTests: XCTestCase {
         XCTAssertTrue(result.flags.contains("Resp Rate ↑"))
     }
 
-    func testPoorSleepEfficiencyContributesToYellowWhenClustered() {
+    func testPoorSleepEfficiencyNoLongerChangesTheVerdict() {
+        // S3: the efficiency drop is measured but neither scored nor counted: the verdict equals the same day
+        // with efficiency at baseline (was yellow only because efficiency was the second cluster).
         let result = eval(history(today: point(day: 28, rhr: 70, sleep: 7.8, inBed: 9.6)))
-        XCTAssertEqual(result.truth, .yellow)
+        let twin = eval(history(today: point(day: 28, rhr: 70, sleep: 7.8, inBed: 8.5)))
+        XCTAssertEqual(result.truth, twin.truth)
+        XCTAssertEqual(result.totalScore, twin.totalScore)
         XCTAssertTrue(result.flags.contains("RHR ↑"))
-        XCTAssertTrue(result.flags.contains("Sleep quality ↓"))
+        XCTAssertFalse(result.flags.contains("Sleep quality ↓"))
     }
 
     func testLoadSpikeCreatesGuardrailsButDoesNotAutomaticallyForceRed() {

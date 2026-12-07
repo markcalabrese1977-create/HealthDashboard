@@ -401,7 +401,7 @@ struct ReadinessDriver: Codable, Equatable {
 /// schema. Older stored records won't have them — decodeIfPresent defaults to
 /// false so existing log entries decode cleanly without migration.
 /// Per-signal integer scores behind a day's verdict, as the engine computed them.
-/// Identity: hrv + rhr + sleep + sleepEff + temp + spo2 + rr + pain + sick + convergenceBonus == rawRecovery,
+/// Identity: hrv + rhr + sleep + (sleepEff only when effScored != false) + temp + spo2 + rr + pain + sick + convergenceBonus == rawRecovery,
 /// and rawRecovery + loadMod == rawTotal.
 struct SignalScores: Codable, Equatable {
     var hrv: Int
@@ -415,6 +415,9 @@ struct SignalScores: Codable, Equatable {
     var sick: Int
     var convergenceBonus: Int
     var loadMod: Int
+    /// S3: false once sleepEff stopped entering rawRecovery (sleepEff then holds the score the OLD rule would
+    /// have given, logged for review). nil = a record written before S3, where sleepEff was scored.
+    var effScored: Bool? = nil
 }
 
 struct DailyVerdictRecord: Codable, Equatable {
@@ -1368,7 +1371,7 @@ enum SharedStore {
         let recovStr  = e.rawRecovery.map { String($0) } ?? "nil"
         let scoresStr: String
         if let sc = e.signalScores {
-            scoresStr = "scores hrv=\(sc.hrv) rhr=\(sc.rhr) sleep=\(sc.sleep) eff=\(sc.sleepEff) temp=\(sc.temp) spo2=\(sc.spo2) rr=\(sc.rr) pain=\(sc.pain) sick=\(sc.sick) conv=\(sc.convergenceBonus) load=\(sc.loadMod)"
+            scoresStr = "scores hrv=\(sc.hrv) rhr=\(sc.rhr) sleep=\(sc.sleep) \(sc.effScored == false ? "effOldRule" : "eff")=\(sc.sleepEff) temp=\(sc.temp) spo2=\(sc.spo2) rr=\(sc.rr) pain=\(sc.pain) sick=\(sc.sick) conv=\(sc.convergenceBonus) load=\(sc.loadMod)"
         } else {
             scoresStr = "scores n/a"
         }
@@ -1412,7 +1415,7 @@ enum SharedStore {
     static func dumpSubThresholdYellows() -> SubThresholdYellowSummary {
         let entries = loadVerdictLog()
         func flagCount(_ e: DailyVerdictRecord) -> Int {
-            [e.hrvConcern, e.rhrUp4, e.sleepShort1, e.tempUp03 && (e.tempCorroborated ?? true), e.rrUp10, e.sleepEffLow, e.sick]
+            [e.hrvConcern, e.rhrUp4, e.sleepShort1, e.tempUp03 && (e.tempCorroborated ?? true), e.rrUp10, e.sick]   // S3: sleepEffLow is not counted
                 .filter { $0 }.count
         }
 

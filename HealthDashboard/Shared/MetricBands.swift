@@ -55,7 +55,7 @@ nonisolated enum MetricBands {
     static let sleepShortHours = 0.5         // target - cur > 0.5 deducts
     static let tempUpC = 0.2                 // d > +0.2 deducts when corroborated (R1); a drop is never scored
     static let respUpBrPerMin = 1.0          // d >= +1.0 deducts; a drop is never scored
-    static let efficiencyDrop = 0.04         // d < -0.04 deducts; an improvement is never scored
+    static let efficiencyDrop = 0.04         // chart-span reference only; S3 retired the efficiency score and tone
 
     // MARK: Tone
 
@@ -90,8 +90,6 @@ nonisolated enum MetricBands {
 
     static func tone(respDelta d: Double) -> MetricTone { d >= respUpBrPerMin ? .unfavorable : .neutral }
 
-    /// `d` on the engine's 0–1 scale.
-    static func tone(efficiencyDelta d: Double) -> MetricTone { d < -efficiencyDrop ? .unfavorable : .neutral }
 
     // MARK: Chart minimum span
 

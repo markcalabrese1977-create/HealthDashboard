@@ -33,7 +33,7 @@ final class SignalScoresTests: XCTestCase {
             _ = ReadinessEngine.evaluate(history: f.history, manual: f.manual)
             let rec = try XCTUnwrap(SharedStore.loadVerdictLog().last, f.name)
             let s = try XCTUnwrap(rec.signalScores, "\(f.name): signalScores not logged")
-            let recovery = s.hrv + s.rhr + s.sleep + s.sleepEff + s.temp + s.spo2 + s.rr
+            let recovery = s.hrv + s.rhr + s.sleep + (s.effScored == false ? 0 : s.sleepEff) + s.temp + s.spo2 + s.rr
                 + s.pain + s.sick + s.convergenceBonus
             XCTAssertEqual(recovery, rec.rawRecovery, "\(f.name): signals != rawRecovery")
             XCTAssertEqual(recovery + s.loadMod, rec.rawTotal, "\(f.name): recovery + loadMod != rawTotal")

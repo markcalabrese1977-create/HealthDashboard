@@ -182,11 +182,12 @@ final class CanPushWithoutLoadTests: XCTestCase {
         assertPush(o.result, false, false, "rhrUp3")
     }
 
-    func testFlagBlocked_sleepEffLow_falseFalse() {
+    /// S3: the efficiency drop is logged as a raw flag but no longer blocks push.
+    func testSleepEffLow_noLongerBlocksPush_trueTrue() {
         var t = Today(); t.inBed = 9.9                     // efficiency 0.808 vs baseline 0.9195
         let o = run(t)
         XCTAssertEqual(o.result.truth, .green)
-        assertPush(o.result, false, false, "sleepEffLow")
+        assertPush(o.result, true, true, "sleepEffLow (S3)")
     }
 
     /// A gate hold (raw green, display held yellow) is not a load effect: both are false.

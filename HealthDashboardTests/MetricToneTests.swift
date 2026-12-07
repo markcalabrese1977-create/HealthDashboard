@@ -115,7 +115,7 @@ final class MetricToneTests: XCTestCase {
         check("-1.03 (Dec 5)", h(13.97), driver: "Respiratory Rate", tone: t, expect: .neutral)
     }
 
-    // MARK: Efficiency (only a drop below -0.04 scores)
+    // MARK: Efficiency (S3: the score is retired; the tile measures and is always neutral)
     func testEfficiency() {
         func h(inBed: Double) -> [DailyHealthPoint] {
             F.history(prior: { _, p in p.sleepHours = 7.0; p.sleepInBedHours = 7.5 },
@@ -123,7 +123,7 @@ final class MetricToneTests: XCTestCase {
         }
         let t: (ReadinessResult, DailyHealthPoint?) -> MetricTone = { r, _ in MetricPresentation.sleepEfficiency(result: r).tone }
         check("-0.034", h(inBed: 7.78), driver: "Sleep Efficiency", tone: t, expect: .neutral)
-        check("-0.058", h(inBed: 8.0), driver: "Sleep Efficiency", tone: t, expect: .unfavorable)
+        check("-0.058", h(inBed: 8.0), driver: "Sleep Efficiency", tone: t, expect: .neutral)   // S3: was .unfavorable
         check("+0.039", h(inBed: 7.2), driver: "Sleep Efficiency", tone: t, expect: .neutral)
     }
 

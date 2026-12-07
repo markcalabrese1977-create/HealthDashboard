@@ -76,9 +76,9 @@ final class TempCorroborationTests: XCTestCase {
         try run(P.history(today: today), manual: manual, file: file, line: line)
     }
 
-    /// 12/06 shape: RHR +2.4 (-1), sleep 6.9 (-1 under the 7.5 h need), efficiency .85 vs .92 (-1), temp +0.62 (-2); one cluster (tempUp03).
+    /// 12/06 shape: RHR +2.4 (-1), sleep 6.9 (-1 under the 7.5 h need), HRV -6% (-1; S3 swapped it in for the retired efficiency score, which would have been -1), temp +0.62 (-2); one cluster (tempUp03). Efficiency stays .85 vs .92, measured not scored.
     private func dec6(temp: Double = 37.12) -> DailyHealthPoint {
-        P.point(day: 28, rhr: 67.4, sleep: 6.9, inBed: 8.1, temp: temp)
+        P.point(day: 28, rhr: 67.4, hrv: 28.2, sleep: 6.9, inBed: 8.1, temp: temp)
     }
 
     /// Baseline days 1...27 with `tweak` applied to the day numbers it names, then today.

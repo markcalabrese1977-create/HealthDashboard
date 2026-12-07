@@ -77,6 +77,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-30 [unassigned] Disagreement scoreboard: counts with n, outcome bias labelled (a rating made before the verdict is not independent of how the day went).
 - F-31 [unassigned] Rate the morning question from the Watch.
 - F-32 [unassigned] The self-report store (health.selfReport.v1) has no backup and no export.
+- F-46 [unassigned] Remove the dead "Sleep Efficiency" driver copy in ReadinessPresentation.swift (driverDisplays, plus the tests that feed it synthetic drivers): the engine no longer produces that driver (S3 B).
 - F-33 [unassigned] Trends card hides body-trend rows while the self-rating gate is up.
 - F-42 [unassigned] Big temp spikes cluster on partial-mask nights (10 of 13); myAir data is not available to the app, so no automatic input.
 - F-43 [unassigned] Watch sleep exceeds mask-on time by 2+ h on 40% of nights. Owner confirmed 2026-12-07: this is real unmasked sleep, mostly weekends. No app input planned; R1 covers the wrist-temp side effect.
@@ -86,6 +87,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 ## Decisions
 
 - 2026-12-07 +1 long-sleep promotion removed: over 8.5 h is a weekend habit (70% Fri/Sat) with HRV +1.2%. Sleep duration now scores 0 or negative only; the short bands are unchanged. No parity golden changed.
+- 2026-12-07 Sleep-efficiency score retired, measurement kept: no relation to HRV, resting HR or wrist temp over 325 nights, consistent with the 8/26 composite result. sleepEff no longer enters recoveryScore, confidence, clusterCount, convergence or push permission; the "Sleep Efficiency" driver and "Sleep quality ↓" flag are gone and the tile is neutral. signalScores.sleepEff logs the old-rule score with effScored = false; sleepEffLow stays a logged raw flag. Golden changed: green_missing_signals only.
 - 2026-12-07 AHI and mask leak will not be integrated: no relation to any scored signal.
 - 2026-12-07 Session side of the self-report comes from Apple Effort plus EP mechanical load; manual session rating removed at owner's direction.
 - 2026-12-07 R0 device check passed 2026-12-07: two consecutive log days with signalScores, sums verified.

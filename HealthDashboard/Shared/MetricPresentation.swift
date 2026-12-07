@@ -127,7 +127,7 @@ nonisolated enum MetricPresentation {
             baselineName: result.effBase == nil ? nil : .norm28,
             baselineValue: result.effBase,
             baselineText: result.effBase.map { "\(Int(($0 * 100).rounded()))%" },
-            tone: result.effDelta.map { MetricBands.tone(efficiencyDelta: $0) } ?? .neutral,
+            tone: .neutral,   // S3: the efficiency score is retired; the tile measures, it does not judge
             unavailableNote: nil
         )
     }
