@@ -62,7 +62,17 @@ final class HealthKitManager {
     /// Test seam: replaces the scope decision (the argument is "this caller is in the background").
     var fetchPlanProvider: ((Bool) -> FetchPlan)?
 
-    private func fetchPlan(background: Bool) -> FetchPlan {
+    /// S2: effort relationship queries run only on foreground and user-tap refreshes. Background observer runs
+    /// read the cache only.
+    nonisolated static func effortQueriesAllowed(background: Bool) -> Bool { !background }
+
+    func fetchPlan(background: Bool) -> FetchPlan {
+        var plan = basePlan(background: background)
+        plan.queryEffort = Self.effortQueriesAllowed(background: background)
+        return plan
+    }
+
+    private func basePlan(background: Bool) -> FetchPlan {
         if let fetchPlanProvider { return fetchPlanProvider(background) }
         guard background else { return .full }
         SharedStore.performSignalCutoverIfNeeded()      // a cutover empties history: decide after it
@@ -165,6 +175,9 @@ final class HealthKitManager {
                 set.insert(HKObjectType.workoutType())
                 if let hr = HKObjectType.quantityType(forIdentifier: .heartRate) { set.insert(hr) }
         if let vo2 = HKObjectType.quantityType(forIdentifier: .vo2Max) { set.insert(vo2) }
+                // S2: Apple Effort, user-entered and estimated (iOS 18+; the deployment target is 26)
+                if let e = HKObjectType.quantityType(forIdentifier: .workoutEffortScore) { set.insert(e) }
+                if let e = HKObjectType.quantityType(forIdentifier: .estimatedWorkoutEffortScore) { set.insert(e) }
                 let mlTypeID = HKQuantityTypeIdentifier(rawValue: "com.calabrese.eliteperformance.mechanicalLoad")
                 if let mlType = HKQuantityType.quantityType(forIdentifier: mlTypeID) { set.insert(mlType) }
 
@@ -452,7 +465,31 @@ final class HealthKitManager {
                             }
                         }
 
-                        // maxHR is PINNED to the confirmed value — no longer derived from
+                        // S2: Apple Effort per workout, cached by uuid (WorkoutEffortCache). Foreground and user-tap fetches
+                // query HealthKit for workouts without a final entry; background runs read the cache only. Display
+                // and storage only: nothing in scoring reads this.
+                do {
+                    let effortByUUID = Dictionary(uniqueKeysWithValues: allWorkouts.map { ($0.uuid.uuidString, $0) })
+                    let effortRefs: [EffortWorkoutRef] = summaryDays(workoutSummary).flatMap { dayISO, day in
+                        day.workouts.map {
+                            EffortWorkoutRef(uuid: $0.uuid.uuidString, dayISO: dayISO, start: $0.startDate, end: $0.endDate,
+                                             duration: $0.duration, activity: Self.activityName($0.workoutActivityType))
+                        }
+                    }
+                    let effortMode: WorkoutEffortCache.Mode = plan.queryEffort ? .query : .cacheOnly
+                    let effort = await WorkoutEffortCache.resolve(
+                        workouts: effortRefs, mode: effortMode, cache: WorkoutEffortCache.load(), now: now
+                    ) { [self] ref in
+                        guard let hk = effortByUUID[ref.uuid] else { return nil }
+                        return await self.fetchEffortSamples(for: hk)
+                    }
+                    if effortMode == .query { WorkoutEffortCache.save(effort.cache) }
+                    #if DEBUG
+                    print("💪 workoutEffort: queried \(effort.queried) of \(effortRefs.count) workouts (\(plan.queryEffort ? "foreground" : "background, cache only"))")
+                    #endif
+                }
+
+                // maxHR is PINNED to the confirmed value — no longer derived from
                         // observedPeakHR/0.85 (that drifted the load-control each run).
                         // observedPeakHR is kept for the DEBUG comparison only.
         let observedPeakHR = workoutHRDict.values.map { $0.peakHR }.max() ?? 0
@@ -1289,6 +1326,59 @@ final class HealthKitManager {
         }
     }
     
+    // MARK: - Workout effort (S2)
+
+    /// Effort samples related to the workout itself (activity: nil). nil when the query failed; [] when
+    /// HealthKit returned nothing (a denied read permission looks the same).
+    private func fetchEffortSamples(for workout: HKWorkout) async -> [EffortSample]? {
+        let predicate = HKQuery.predicateForWorkoutEffortSamplesRelated(workout: workout, activity: nil)
+        var out: [EffortSample] = []
+        let kinds: [(HKQuantityTypeIdentifier, EffortSample.Kind)] = [
+            (.workoutEffortScore, .userEntered), (.estimatedWorkoutEffortScore, .estimated)
+        ]
+        for (id, kind) in kinds {
+            guard let type = HKObjectType.quantityType(forIdentifier: id) else { return nil }
+            do {
+                let samples: [HKQuantitySample] = try await cancellableQuery(on: self.store, label: "workoutEffort") { cont in
+                    let q = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit,
+                                          sortDescriptors: nil) { _, s, error in
+                        if let error { cont.resume(throwing: error); return }
+                        cont.resume(returning: (s as? [HKQuantitySample]) ?? [])
+                    }
+                    cont.run(q)
+                }
+                out += samples.map {
+                    EffortSample(kind: kind, value: $0.quantity.doubleValue(for: .appleEffortScore()), date: $0.endDate)
+                }
+            } catch { return nil }
+        }
+        return out
+    }
+
+    private func summaryDays(_ s: [String: WorkoutDaySummary]) -> [(String, WorkoutDaySummary)] {
+        s.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+    }
+
+    nonisolated static func activityName(_ t: HKWorkoutActivityType) -> String {
+        switch t {
+        case .traditionalStrengthTraining: return "Traditional Strength Training"
+        case .functionalStrengthTraining: return "Functional Strength Training"
+        case .running: return "Running"
+        case .walking: return "Walking"
+        case .cycling: return "Cycling"
+        case .hiking: return "Hiking"
+        case .swimming: return "Swimming"
+        case .yoga: return "Yoga"
+        case .highIntensityIntervalTraining: return "HIIT"
+        case .elliptical: return "Elliptical"
+        case .rowing: return "Rowing"
+        case .coreTraining: return "Core Training"
+        case .cooldown: return "Cooldown"
+        case .other: return "Other"
+        default: return "Activity \(t.rawValue)"
+        }
+    }
+
     // MARK: - Average HR within a workout window
 
     private struct WorkoutHRSummary {

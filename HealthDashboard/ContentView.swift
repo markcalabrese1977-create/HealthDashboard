@@ -422,11 +422,6 @@ DashboardCard(
                                             SharedStore.setNightContextTag(.warmRoom, on: $0)
                                         }
                                     ))
-
-                                    SessionRatingControl(reports: selfReports) { dateISO, rating in
-                                        SelfReportStore.setSession(rating, dateISO: dateISO)
-                                        refreshSelfReport()
-                                    }
                                 }
                                 .padding(.top, 6)
                             } label: {
