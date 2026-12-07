@@ -460,6 +460,11 @@ struct DailyVerdictRecord: Codable, Equatable {
     let tempCorroborated: Bool?
     let preR1RawTruth: ReadinessStatus?
 
+    // S3 D (additive, optional, forward-only): the illness carryover floor. nil = no sick record in the
+    // previous `tempSickCorroborationDays` days (or sick today); false = one existed but the day was already
+    // yellow or red; true = the floor changed the raw verdict from green to yellow. preR1RawTruth is never floored.
+    let illnessFloor: Bool?
+
     init(
         dateISO: String,
         rawTotal: Int,
@@ -477,7 +482,8 @@ struct DailyVerdictRecord: Codable, Equatable {
         rawRecoveryTruth: ReadinessStatus,
         signalScores: SignalScores? = nil,
         tempCorroborated: Bool? = nil,
-        preR1RawTruth: ReadinessStatus? = nil
+        preR1RawTruth: ReadinessStatus? = nil,
+        illnessFloor: Bool? = nil
     ) {
         self.dateISO = dateISO
         self.rawTotal = rawTotal
@@ -496,6 +502,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         self.signalScores = signalScores
         self.tempCorroborated = tempCorroborated
         self.preR1RawTruth = preR1RawTruth
+        self.illnessFloor = illnessFloor
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -504,6 +511,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         case rawRecoveryTruth
         case signalScores
         case tempCorroborated, preR1RawTruth
+        case illnessFloor
     }
 
     init(from decoder: Decoder) throws {
@@ -528,6 +536,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         signalScores = try c.decodeIfPresent(SignalScores.self, forKey: .signalScores)   // nil for older records
         tempCorroborated = try c.decodeIfPresent(Bool.self, forKey: .tempCorroborated)
         preR1RawTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .preR1RawTruth)
+        illnessFloor = try c.decodeIfPresent(Bool.self, forKey: .illnessFloor)
     }
 }
 
@@ -568,6 +577,11 @@ enum ReadinessHoldCopy {
 
 // R1: the one sentence appended to actionMessage when an uncorroborated temp rise is at or above
 // `ReadinessTuning.tempWatchMagnitudeC` (the same condition that blocks push).
+// S3 D: the one sentence appended to actionMessage on a day the illness carryover floor held the verdict at yellow.
+enum IllnessFloorCopy {
+    static let sentence = "Held at yellow: you logged sick in the last few days."
+}
+
 enum TempWatchCopy {
     static let sentence = "Wrist temp is up with nothing corroborating it. Watching, not scoring."
 }
@@ -1379,7 +1393,7 @@ enum SharedStore {
         var r1: [String] = []
         if let c = e.tempCorroborated { r1.append("temp corr=\(c)") }
         if let p = e.preR1RawTruth { r1.append("preR1=\(p.rawValue)") }
-        let r1Str = r1.isEmpty ? "" : " | " + r1.joined(separator: " ")
+        let r1Str = (r1.isEmpty ? "" : " | " + r1.joined(separator: " ")) + (e.illnessFloor == true ? " | floor" : "")
         return "  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)] | \(scoresStr)\(r1Str)"
     }
 

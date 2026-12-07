@@ -453,7 +453,8 @@ enum ReadinessEngine {
         // Shared verdict logic: thresholds, cluster count, and force rules are identical
         // whether load is included or excluded. Called twice — once with total (full verdict)
         // and once with recoveryScore alone (load-stripped verdict for gate-origin detection).
-        func verdictFor(_ score: Int, clusters: Int, forceRed: Bool, forceYellow: Bool) -> ReadinessStatus {
+        // S3 D: `floorYellow` is the illness carryover floor: green becomes yellow, nothing else changes.
+        func verdictFor(_ score: Int, clusters: Int, forceRed: Bool, forceYellow: Bool, floorYellow: Bool = false) -> ReadinessStatus {
             var v: ReadinessStatus
             if score <= redTotalCutoff {
                 v = .red
@@ -464,13 +465,20 @@ enum ReadinessEngine {
             }
             if forceRed { v = .red }
             else if forceYellow, v != .red { v = .yellow }
+            if floorYellow, v == .green { v = .yellow }
             return v
         }
 
-        var truth = verdictFor(total, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow)
+        // S3 D: illness carryover. Sick logged on any of the previous tempSickCorroborationDays days and not
+        // sick today floors the raw verdict at yellow (never raises yellow to red). Applied to rawTruth and
+        // rawRecoveryTruth through this one verdictFor; preR1RawTruth below is deliberately not floored.
+        let illnessCarryover = !manual.isSick && sickInLog(before: today?.dayISO)
+        let truthWithoutFloor = verdictFor(total, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow)
+        var truth = verdictFor(total, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow, floorYellow: illnessCarryover)
+        let illnessFloor: Bool? = illnessCarryover ? (truthWithoutFloor == .green && truth == .yellow) : nil
         // Load-stripped verdict: same rules, loadMod excluded. Stored in the log so the
         // hysteresis gate can distinguish a load-origin yellow from a recovery-driven one.
-        let rawRecoveryTruth = verdictFor(recoveryScore, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow)
+        let rawRecoveryTruth = verdictFor(recoveryScore, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow, floorYellow: illnessCarryover)
 
         // R1 counterfactual: the raw verdict the pre-R1 rule would have given (raw temp score, raw tempUp03
         // counted everywhere), through the SAME verdictFor. Logged as preR1RawTruth so the live verdicts can
@@ -524,7 +532,8 @@ enum ReadinessEngine {
                     convergenceBonus: convergenceBonus, loadMod: loadMod, effScored: false
                 ),
                 tempCorroborated: tempCorroborated,
-                preR1RawTruth: preR1RawTruth
+                preR1RawTruth: preR1RawTruth,
+                illnessFloor: illnessFloor
             )
         )
 
@@ -640,7 +649,9 @@ enum ReadinessEngine {
         // R1: an uncorroborated rise at or above the watch magnitude (the same condition that blocks push)
         // gets one extra sentence, authored here so the card and the Watch inherit it.
         let tempWatchVisible = tempWatch && (tempDeltaNow ?? 0) >= ReadinessTuning.tempWatchMagnitudeC
-        let actionMessage = tempWatchVisible ? actionMessageBase + " " + TempWatchCopy.sentence : actionMessageBase
+        var actionMessage = tempWatchVisible ? actionMessageBase + " " + TempWatchCopy.sentence : actionMessageBase
+        // S3 D: the floor needs a reason on the card and the Watch.
+        if illnessFloor == true { actionMessage += " " + IllnessFloorCopy.sentence }
 
         // Keep flags short and useful
         let uniqueFlags = Array(Dictionary(grouping: flags, by: { $0 }).keys).prefix(ReadinessTuning.maxFlags)

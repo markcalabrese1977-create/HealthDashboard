@@ -39,7 +39,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 | evaluate() purity | R0b | stack merged to main | 2026-12-20 |
 | L1 merge | L1 | one strap-paired capture verified, else park | 2026-12-20 |
 | L4 | L4 | iOS 27.3 SDK installed | 2027-01-15 |
-| S3 live review | — | compare signalScores.sleepEff (old rule) with verdicts and morning ratings | 2027-01-17 |
+| S3 live review | — | compare signalScores.sleepEff (old rule) with verdicts and morning ratings; review illnessFloor days against owner labels | 2027-01-17 |
 | Shadow verdict | — | Decisions entry: adopt or remove | 2027-01-15 |
 | Self-report review | — | 30 rated mornings; decide whether the rating becomes a corroborator | 2027-01-17 |
 
@@ -72,7 +72,6 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-25 [unassigned] Delete merged branches (HD origin/readiness-gate-hold-messaging; EP fix/planmemory-inprogress, origin/feat/coach-first-mvp).
 - F-26 [unassigned] EP feat/in-app-guide to main, after the known-failures check.
 - F-27 [R1] A DEBUG replay (`SharedStore.dumpR1Replay()`, once per launch) prints, per stored day, what R1 variants A (as written), B (+ sick within 3 days) and C (B + yellow floor) would have changed; read it before deciding the open R1 questions.
-- F-28 [unassigned] Illness carryover floor, or a third manual state ('under the weather'): 12/05 was green with recovery 0 while the owner was unwell; no measured signal showed it. Decide after the R1 live review.
 - F-29 [unassigned] 14-day feel-vs-dashboard strip (self-report vs displayed verdict per day).
 - F-30 [unassigned] Disagreement scoreboard: counts with n, outcome bias labelled (a rating made before the verdict is not independent of how the day went).
 - F-31 [unassigned] Rate the morning question from the Watch.
@@ -87,6 +86,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 ## Decisions
 
 - 2026-12-07 +1 long-sleep promotion removed: over 8.5 h is a weekend habit (70% Fri/Sat) with HRV +1.2%. Sleep duration now scores 0 or negative only; the short bands are unchanged. No parity golden changed.
+- 2026-12-07 Illness carryover floor added with S3-B: retiring the efficiency score would have turned 2026-12-06 green, a day the owner labelled yellow. A sick record on any of the previous 3 days (today not sick) floors the raw verdict at green to yellow only, through the shared verdictFor (rawTruth and rawRecoveryTruth agree; preR1RawTruth is not floored). Logged as illnessFloor; the card adds one sentence. Closes F-28.
 - 2026-12-07 Sleep-efficiency score retired, measurement kept: no relation to HRV, resting HR or wrist temp over 325 nights, consistent with the 8/26 composite result. sleepEff no longer enters recoveryScore, confidence, clusterCount, convergence or push permission; the "Sleep Efficiency" driver and "Sleep quality ↓" flag are gone and the tile is neutral. signalScores.sleepEff logs the old-rule score with effScored = false; sleepEffLow stays a logged raw flag. Golden changed: green_missing_signals only.
 - 2026-12-07 AHI and mask leak will not be integrated: no relation to any scored signal.
 - 2026-12-07 Session side of the self-report comes from Apple Effort plus EP mechanical load; manual session rating removed at owner's direction.
