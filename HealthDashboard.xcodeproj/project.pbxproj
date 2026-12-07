@@ -20,6 +20,8 @@
 		AA10C0DE00000000000000A1 /* MetricPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10C0DE00000000000000B1 /* MetricPresentation.swift */; };
 		AA10C0DE00000000000000A2 /* MetricBands.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10C0DE00000000000000B2 /* MetricBands.swift */; };
 		AA10C0DE00000000000000A3 /* SignedFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10C0DE00000000000000B3 /* SignedFormat.swift */; };
+		AA10C0DE00000000000000A4 /* DaySeries.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10C0DE00000000000000B4 /* DaySeries.swift */; };
+		AA10C0DE00000000000000A5 /* DaySeries.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10C0DE00000000000000B4 /* DaySeries.swift */; };
 		AD3C6C1F341B8E070CBFDA43 /* WatchConnectivity.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C84661A3EE44DACDAE02B82 /* WatchConnectivity.framework */; };
 		B25E63E9F5922A0E1069BA30 /* HealthDashboardWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A7A5C02BD17FA03F28BDD33 /* HealthDashboardWatchApp.swift */; };
 		B3927CE71BB3760241C7A4CE /* WatchPayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DF5AB2ED3EDBA06CBF97EE7 /* WatchPayload.swift */; };
@@ -31,8 +33,6 @@
 		E8F36459B6FF14EB4EA0C3F9 /* WatchSessionReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0757212AF4C0E066400CA4D8 /* WatchSessionReceiver.swift */; };
 		FDFF1DF0ADB58A4BC6A7167B /* WatchPayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DF5AB2ED3EDBA06CBF97EE7 /* WatchPayload.swift */; };
 		FEED555ABADB26C749A6B676 /* HealthDashboardWatchWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = FA23DC9BC50FA33E9528D533 /* HealthDashboardWatchWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		AA10C0DE00000000000000A4 /* DaySeries.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10C0DE00000000000000B4 /* DaySeries.swift */; };
-		AA10C0DE00000000000000A5 /* DaySeries.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10C0DE00000000000000B4 /* DaySeries.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -117,6 +117,7 @@
 		AA10C0DE00000000000000B1 /* MetricPresentation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MetricPresentation.swift; sourceTree = "<group>"; };
 		AA10C0DE00000000000000B2 /* MetricBands.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MetricBands.swift; sourceTree = "<group>"; };
 		AA10C0DE00000000000000B3 /* SignedFormat.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignedFormat.swift; sourceTree = "<group>"; };
+		AA10C0DE00000000000000B4 /* DaySeries.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DaySeries.swift; sourceTree = "<group>"; };
 		C17CB53B59788D8C99270C4C /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D51283E42FA7D136008B6A7D /* HealthDashboardTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HealthDashboardTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D55406AD2F219C1400967963 /* HealthDashboard.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HealthDashboard.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -127,7 +128,6 @@
 		EC9DC00B88BEFFDB9D2EBD39 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/WatchOS.platform/Developer/SDKs/WatchOS11.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		F0465058A7B3BF4E7A1981A8 /* HealthDashboardWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HealthDashboardWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FA23DC9BC50FA33E9528D533 /* HealthDashboardWatchWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HealthDashboardWatchWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		AA10C0DE00000000000000B4 /* DaySeries.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DaySeries.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -144,18 +144,20 @@
 				Health/BodyMetricDetailView.swift,
 				Health/MechanicalLoadReader.swift,
 				Health/MetricDetailView.swift,
+				Health/R1Replay.swift,
 				Health/ReadinessEngine.swift,
 				Health/ReadinessTuning.swift,
-				Health/R1Replay.swift,
 				Health/SelfReport.swift,
 				Health/SelfReportViews.swift,
 				Health/WeeklySummaryView.swift,
 				Shared/BodyMeasurementsUI.swift,
 				Shared/DashboardCard.swift,
+				Shared/DayBars.swift,
 				Shared/DayCompleteness.swift,
 				Shared/DaySeries.swift,
 				Shared/DXAUI.swift,
 				Shared/EfficiencySeries.swift,
+				Shared/LoadHero.swift,
 				Shared/MetricBands.swift,
 				Shared/MetricPresentation.swift,
 				Shared/ReadinessPresentation.swift,
@@ -166,8 +168,6 @@
 				Shared/SparklineLayout.swift,
 				Shared/TrendUI.swift,
 				Shared/WindowedStats.swift,
-				Shared/DayBars.swift,
-				Shared/LoadHero.swift,
 			);
 			target = D55406C02F219CCF00967963 /* HealthDashboardWidgetExtension */;
 		};
