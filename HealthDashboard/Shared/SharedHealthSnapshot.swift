@@ -1372,7 +1372,12 @@ enum SharedStore {
         } else {
             scoresStr = "scores n/a"
         }
-        return "  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)] | \(scoresStr)"
+        // R1 fields: appended only when present (older records carry neither).
+        var r1: [String] = []
+        if let c = e.tempCorroborated { r1.append("temp corr=\(c)") }
+        if let p = e.preR1RawTruth { r1.append("preR1=\(p.rawValue)") }
+        let r1Str = r1.isEmpty ? "" : " | " + r1.joined(separator: " ")
+        return "  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)] | \(scoresStr)\(r1Str)"
     }
 
     /// Prints a human-readable summary of the persisted verdict log to the console.
