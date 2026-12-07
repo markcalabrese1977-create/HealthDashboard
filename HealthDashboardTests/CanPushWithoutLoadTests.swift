@@ -152,16 +152,19 @@ final class CanPushWithoutLoadTests: XCTestCase {
         assertPush(o.result, false, false, "rrUp10 only")
     }
 
-    /// The real 10-25 shape: recovery -2 (wrist temp +, SpO2 -), load -1, tempUp03 only.
-    func testFlagBlocked_tempUp03_recoveryMinus2_loadMinus1_falseFalse() {
+    /// The 10-25 shape (wrist temp +0.4, SpO2 -, load -1, tempUp03 only) under R1. Temp is uncorroborated
+    /// and below the watch magnitude, so it scores 0 and no longer blocks push: recovery -1, load -1.
+    /// (Before R1 this was recovery -2 and push blocked by the tempUp03 clause.)
+    func testR1_tempUp03Uncorroborated_noLongerBlocksPush_10_25_shape() {
         var t = Today()
         t.temp = 0.4; t.spo2 = 96.5
         t.baselineTrimp = 30; t.trimp = 40                 // ratio 1.33 -> -1
         let o = run(t)
-        XCTAssertEqual(o.recovery, -2)
+        XCTAssertEqual(o.recovery, -1)
         XCTAssertEqual(o.loadMod, -1)
         XCTAssertEqual(o.result.truth, .green)
-        assertPush(o.result, false, false, "tempUp03 (10-25 shape)")
+        XCTAssertEqual(o.result.tempCorroborated, false)
+        assertPush(o.result, true, true, "uncorroborated tempUp03 (10-25 shape under R1)")
     }
 
     func testFlagBlocked_hrvDown10_falseFalse() {

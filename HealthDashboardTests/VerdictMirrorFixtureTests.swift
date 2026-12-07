@@ -58,6 +58,17 @@ final class VerdictMirrorFixtureTests: XCTestCase {
         XCTAssertEqual(R1Replay.verdict(r.inp), r.truth)
     }
 
+    // 3b. Sick plus tempUp03 alone (sick today corroborates temp): red by the sick clause's temp term only.
+    func testSickPlusTempIsRedBySickClauseTempTermOnly() throws {
+        let r = try run(P.point(day: 28, temp: 36.9), manual: ManualReadinessInputs(painLevel: 0, isSick: true))
+        XCTAssertTrue(r.inp.sick); XCTAssertTrue(r.inp.tempUp03)
+        XCTAssertFalse(r.inp.rhrUp3 || r.inp.hrvDown10 || r.inp.sleepShort1 || r.inp.rrUp10)
+        XCTAssertEqual(R1Replay.clusterCount(r.inp), 2)
+        XCTAssertGreaterThan(total(r.inp), ReadinessTuning.redTotalCutoff)
+        XCTAssertEqual(r.truth, .red)
+        XCTAssertEqual(R1Replay.verdict(r.inp), r.truth)
+    }
+
     // 4. Pain >= 5 with recovery <= -4, total above the red cutoff: red by the pain clause only.
     func testPainAndLowRecoveryIsRedByPainClauseOnly() throws {
         let manual = ManualReadinessInputs(painLevel: ReadinessTuning.painForceRedMinLevel, isSick: false)
@@ -90,10 +101,11 @@ final class VerdictMirrorFixtureTests: XCTestCase {
         XCTAssertEqual(R1Replay.verdict(r.inp), r.truth)
     }
 
-    // 6. Three clusters including tempUp03 where removing temp leaves two: engine red, temp-zeroed yellow.
-    func testThreeClustersWithTempIsRedAndZeroingTempIsYellow() throws {
+    // 6a. Corroborated temp (rrUp10) as the third cluster: engine red, temp-zeroed counterfactual yellow.
+    func testThreeClustersWithCorroboratedTempIsRedAndZeroingTempIsYellow() throws {
         let r = try run(P.point(day: 28, hrv: 26, rr: 17.2, temp: 36.9))
-        XCTAssertTrue(r.inp.tempUp03)
+        XCTAssertTrue(r.inp.tempUp03)                                           // counted: corroborated by rrUp10
+        XCTAssertEqual(r.rec.tempCorroborated, true)
         XCTAssertEqual(R1Replay.clusterCount(r.inp), 3)
         XCTAssertEqual(r.truth, .red)
         XCTAssertEqual(R1Replay.verdict(r.inp), r.truth)
@@ -102,6 +114,19 @@ final class VerdictMirrorFixtureTests: XCTestCase {
         let zeroed = R1Replay.zeroingTemp(r.inp, tempScore: sc.temp, convergenceBonus: sc.convergenceBonus)
         XCTAssertEqual(R1Replay.clusterCount(zeroed), 2)
         XCTAssertEqual(R1Replay.verdict(zeroed), .yellow)
+    }
+
+    // 6b. Uncorroborated temp as the would-be third cluster: the engine no longer counts it, so it is
+    // yellow (two clusters), and the mirror, fed the record, agrees. The raw flag stays logged.
+    func testThreeClustersWithUncorroboratedTempIsYellow() throws {
+        let r = try run(P.point(day: 28, hrv: 26, sleep: 7.0, inBed: 7.6, temp: 36.9))
+        XCTAssertTrue(r.rec.tempUp03)                                           // raw flag logged
+        XCTAssertEqual(r.rec.tempCorroborated, false)
+        XCTAssertFalse(r.inp.tempUp03)                                          // mirror input counts only corroborated temp
+        XCTAssertEqual(R1Replay.clusterCount(r.inp), 2)
+        XCTAssertEqual(r.rec.preR1RawTruth, .red)                               // the old rule counted it
+        XCTAssertEqual(r.truth, .yellow)
+        XCTAssertEqual(R1Replay.verdict(r.inp), r.truth)
     }
 }
 #endif

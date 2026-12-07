@@ -54,7 +54,7 @@ nonisolated enum MetricBands {
     static let hrvPlausible = 5.0...250.0
     static let sleepShortHours = 0.5         // target - cur > 0.5 deducts
     static let sleepAboveHours = 0.5         // cur > median + 0.5 awards +1 (see tone(sleep:) note)
-    static let tempUpC = 0.2                 // d > +0.2 deducts; a drop is never scored
+    static let tempUpC = 0.2                 // d > +0.2 deducts when corroborated (R1); a drop is never scored
     static let respUpBrPerMin = 1.0          // d >= +1.0 deducts; a drop is never scored
     static let efficiencyDrop = 0.04         // d < -0.04 deducts; an improvement is never scored
 
@@ -84,7 +84,12 @@ nonisolated enum MetricBands {
         return .neutral
     }
 
-    static func tone(tempDelta d: Double) -> MetricTone { d > tempUpC ? .unfavorable : .neutral }
+    /// R1: an uncorroborated rise (`corroborated == false`) is not scored by the engine, so it is neutral here.
+    /// nil (no raw signal, or an older result) keeps the plain band.
+    static func tone(tempDelta d: Double, corroborated: Bool? = nil) -> MetricTone {
+        if corroborated == false { return .neutral }
+        return d > tempUpC ? .unfavorable : .neutral
+    }
 
     static func tone(respDelta d: Double) -> MetricTone { d >= respUpBrPerMin ? .unfavorable : .neutral }
 

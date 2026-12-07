@@ -69,6 +69,12 @@ enum ReadinessTuning {
     /// Stored log key stays `rhrUp4`.
     static let rhrUpClusterBpm = 3.0
     static let tempUpClusterC = 0.3
+    /// R1: an uncorroborated temp rise at or above this is a visible watch (message, push block).
+    static let tempWatchMagnitudeC = 0.7
+    /// R1: consecutive calendar days at or above `tempWatchMagnitudeC` that corroborate temp on their own.
+    static let tempSustainDays = 3
+    /// R1: a sick flag in the verdict log on any of this many previous days corroborates temp.
+    static let tempSickCorroborationDays = 3
     static let rrSmoothingDays = 2
     static let rrUpClusterDelta = 1.0
     static let sleepEffLowDrop = -0.10
