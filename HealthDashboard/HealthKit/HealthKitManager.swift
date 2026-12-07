@@ -932,6 +932,31 @@ final class HealthKitManager {
                     out[day] = (sumByDay[day] ?? 0) / w
                 }
 
+                #if DEBUG
+                // S3 C diagnostic (read-only, removed with the fix): why is spo2Pct nil? Prints start, end and
+                // duration of the first 5 oxygenSaturation samples, the sample count per noon-to-noon day, and
+                // how many days survive the duration-weighted average.
+                if identifier == .oxygenSaturation {
+                    print("🫁 SpO2 DIAG: fetched \(qs.count) samples, window \(widenedStart) → \(end)")
+                    for s in qs.prefix(5) {
+                        let dur = s.endDate.timeIntervalSince(s.startDate)
+                        let v = s.quantity.doubleValue(for: unit)
+                        print("🫁 SpO2 DIAG sample start=\(s.startDate) end=\(s.endDate) duration=\(String(format: "%.1f", dur))s value=\(String(format: "%.3f", v)) source=\(s.sourceRevision.source.name)")
+                    }
+                    var countByDay: [String: Int] = [:]
+                    var zeroDurationByDay: [String: Int] = [:]
+                    for s in qs {
+                        let key = sleepLabelISO(for: sleepWindowStart(for: s.startDate))
+                        countByDay[key, default: 0] += 1
+                        if s.endDate <= s.startDate { zeroDurationByDay[key, default: 0] += 1 }
+                    }
+                    for day in countByDay.keys.sorted() {
+                        print("🫁 SpO2 DIAG day \(day): samples=\(countByDay[day] ?? 0) zeroDuration=\(zeroDurationByDay[day] ?? 0) averaged=\(out[day] != nil)")
+                    }
+                    print("🫁 SpO2 DIAG: \(countByDay.count) days with samples, \(out.count) days produced a value")
+                }
+                #endif
+
                 cont.resume(returning: out)
             }
 
