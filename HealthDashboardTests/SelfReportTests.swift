@@ -77,16 +77,22 @@ final class SelfReportTests: XCTestCase {
         XCTAssertNotNil(SelfReportStore.load()["2026-12-08"]?.ratedAt)
     }
 
-    func testSessionRatingEditableForTodayAndYesterdayOnly() {
-        let now = date("2026-12-08", hour: 9)
-        XCTAssertTrue(SelfReportGate.canEditSession(dateISO: "2026-12-08", now: now, calendar: cal))
-        XCTAssertTrue(SelfReportGate.canEditSession(dateISO: "2026-12-07", now: now, calendar: cal))
-        XCTAssertFalse(SelfReportGate.canEditSession(dateISO: "2026-12-06", now: now, calendar: cal))
-        XCTAssertTrue(SelfReportStore.setSession(.strong, dateISO: "2026-12-07", now: now, calendar: cal))
-        XCTAssertFalse(SelfReportStore.setSession(.poor, dateISO: "2026-12-06", now: now, calendar: cal))
+    /// S2: the manual session rating is gone. A stored one still decodes and survives a morning write.
+    func testStoredSessionRatingStillDecodesAndSurvivesAMorningWrite() {
+        let json = #"{"2026-12-07":{"sessionRating":"strong"}}"#
+        suite?.set(Data(json.utf8), forKey: SelfReportStore.key)
+        XCTAssertEqual(SelfReportStore.load()["2026-12-07"]?.session, .strong)
+        XCTAssertTrue(SelfReportStore.setMorning(.ready, now: date("2026-12-07", hour: 9), calendar: cal))
         let r = SelfReportStore.load()["2026-12-07"]
         XCTAssertEqual(r?.session, .strong)
-        XCTAssertNil(r?.morning)          // a session rating never invents a morning rating
+        XCTAssertEqual(r?.morning, .ready)
+    }
+
+    func testMorningWriteNeverWritesASessionRating() {
+        XCTAssertTrue(SelfReportStore.setMorning(.ready, now: date("2026-12-07", hour: 9), calendar: cal))
+        let r = SelfReportStore.load()["2026-12-07"]
+        XCTAssertNil(r?.sessionRating)
+        XCTAssertNil(r?.sessionRatedAt)
     }
 
     // MARK: night guard at render time (projection carries the true rated state)
@@ -154,16 +160,17 @@ final class SelfReportTests: XCTestCase {
         let json = #"{"2026-12-01":{"morningReadiness":"someFutureCase","sessionRating":"strong"}}"#
         suite?.set(Data(json.utf8), forKey: SelfReportStore.key)
         XCTAssertNil(SelfReportStore.load()["2026-12-01"]?.morning)         // unknown: no typed value...
-        XCTAssertTrue(SelfReportStore.setSession(.poor, dateISO: "2026-12-01", now: date("2026-12-01", hour: 9), calendar: cal))
+        XCTAssertTrue(SelfReportStore.setMorning(.ready, now: date("2026-12-02", hour: 9), calendar: cal))
         XCTAssertEqual(SelfReportStore.load()["2026-12-01"]?.morningReadiness, "someFutureCase")   // ...but kept
+        XCTAssertEqual(SelfReportStore.load()["2026-12-01"]?.sessionRating, "strong")
     }
 
     func testNoThirtyDayCap() {
         var all: [String: DailySelfReport] = [:]
         for d in 1...28 { all[String(format: "2026-11-%02d", d)] = rated(.ready) }
-        for d in 1...20 { all[String(format: "2026-12-%02d", d)] = rated(.holdBack) }
+        for d in 1...19 { all[String(format: "2026-12-%02d", d)] = rated(.holdBack) }
         suite?.set(try! JSONEncoder().encode(all), forKey: SelfReportStore.key)
-        XCTAssertTrue(SelfReportStore.setSession(.normal, dateISO: "2026-12-20", now: date("2026-12-20", hour: 9), calendar: cal))
+        XCTAssertTrue(SelfReportStore.setMorning(.ready, now: date("2026-12-20", hour: 9), calendar: cal))
         XCTAssertEqual(SelfReportStore.load().count, 48)
     }
 
@@ -249,7 +256,7 @@ final class SelfReportTests: XCTestCase {
         XCTAssertTrue(line.contains("LATE"), line)
         XCTAssertTrue(line.contains("displayed=yellow raw=green"), line)           // displayed first
         XCTAssertTrue(line.contains("dashboard harsher"), line)
-        XCTAssertTrue(line.contains("session=strong"), line)
+        XCTAssertFalse(line.contains("session="), line)    // S2: the session column is gone
 
         var early = rated(.holdBack)
         early.ratedAt = date("2026-12-07", hour: 11, minute: 59)
@@ -259,7 +266,7 @@ final class SelfReportTests: XCTestCase {
 
         let l3 = SelfReportReveal.dumpLine(dateISO: "2026-12-07", report: rated(.skipped), log: log, calendar: cal)
         XCTAssertTrue(l3.contains("rating=skipped"), l3)
-        XCTAssertTrue(l3.contains("session=—"), l3)
+        XCTAssertFalse(l3.contains("session="), l3)
     }
 
     // MARK: engine keeps running while gated; direct Watch send

@@ -19,6 +19,7 @@ Ordered.
 7. **L2 — Strength** (EP e1RM projection, same pattern as mechanicalLoad). Scope not specified.
 8. **L3 — DXA body composition** (surface the existing DXA code as a marker). Scope not specified.
 9. **S1 — self-rating gate (parallel, owner decision).** Morning "how ready do you feel" rating before the verdict is shown, plus a session rating; display and storage only. Gate: Self-report review.
+10. **S2 — session effort from Apple Effort + EP load (parallel, owner decision).** Built on s2-session-effort; display and storage only. Exit: on device, the 2026-12-05 Traditional Strength Training workout (2:16-3:09 PM) shows effort 6, source user, in the self-report dump.
 
 Track L rule: independent markers, no fusion score; do not replicate Apple's Longevity tab.
 
@@ -77,6 +78,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 
 ## Decisions
 
+- 2026-12-07 Session side of the self-report comes from Apple Effort plus EP mechanical load; manual session rating removed at owner's direction.
 - 2026-12-07 R0 device check passed 2026-12-07: two consecutive log days with signalScores, sums verified.
 - 2026-12-07 R1 start gate amended to "R0 device-checked on the install branch". R1 is built ahead of R3 on owner instruction.
 - 2026-12-07 Owner labels: 11/10 and 11/23 should have been yellow; 11/16 green; 11/30 red was wrong; yellow was probably right; 12/05 should have been yellow; 12/06 yellow was right. R1 uses the recent-sick corroborator.
@@ -154,3 +156,4 @@ Exit gate before push/PR: one real strap-paired capture with stored HR verified 
 - F-38 [unassigned] R1Replay variants A/B/C are no-ops now that the engine applies the rule; retire them and keep the mirror.
 - F-39 [unassigned] Debug dumps only print after a foreground refresh; a launch on fresh data prints none. Print them once per launch.
 - F-40 [R2] Boundary fixtures for mutation survivors 7, 9, 11.
+- F-41 [unassigned] Derive a session-quality measure from effort and load once several weeks are collected.

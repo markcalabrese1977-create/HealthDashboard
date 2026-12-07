@@ -1,6 +1,7 @@
 import Foundation
 
-// S1: morning self-rating gate and session rating. Display and storage only: nothing here is read by
+// S1: morning self-rating gate. S2 removed the manual session rating: the stored fields below stay decodable
+// but are no longer written (the session side comes from Apple Effort and EP load, see WorkoutEffortCache). Display and storage only: nothing here is read by
 // ReadinessEngine (a source-scan test enforces that).
 
 enum MorningReadiness: String, CaseIterable {
@@ -26,6 +27,7 @@ enum MorningReadiness: String, CaseIterable {
     }
 }
 
+/// Legacy values of the removed session rating, kept so stored reports still decode.
 enum SessionRating: String, CaseIterable {
     case strong, normal, poor
     var title: String { rawValue.capitalized }
@@ -101,11 +103,6 @@ enum SelfReportGate {
         isWithheld(now: now, reports: reports, calendar: calendar)
     }
 
-    /// The session rating is editable for today and yesterday.
-    static func canEditSession(dateISO: String, now: Date, calendar: Calendar = .current) -> Bool {
-        let today = self.dayISO(now, calendar: calendar)
-        return dateISO == today || dateISO == previousDayISO(of: today)
-    }
 }
 
 enum SelfReportStore {
@@ -138,17 +135,6 @@ enum SelfReportStore {
         return true
     }
 
-    @discardableResult
-    static func setSession(_ r: SessionRating, dateISO: String, now: Date = Date(), calendar: Calendar = .current) -> Bool {
-        guard SelfReportGate.canEditSession(dateISO: dateISO, now: now, calendar: calendar) else { return false }
-        var all = load()
-        var entry = all[dateISO] ?? DailySelfReport()
-        entry.sessionRating = r.rawValue
-        entry.sessionRatedAt = now
-        all[dateISO] = entry
-        save(all)
-        return true
-    }
 }
 
 enum SelfReportReveal {
@@ -169,7 +155,7 @@ enum SelfReportReveal {
     }
 
     /// One DEBUG dump line per day.
-    static func dumpLine(dateISO: String, report: DailySelfReport, log: [DailyVerdictRecord], calendar: Calendar = .current) -> String {
+    static func dumpLine(dateISO: String, report: DailySelfReport, log: [DailyVerdictRecord], calendar: Calendar = .current, sessions: String = "") -> String {
         let truths = self.truths(for: dateISO, log: log)
         let morning = report.morning
         var rating = "rating=\(report.morningReadiness ?? "—")"
@@ -190,6 +176,6 @@ enum SelfReportReveal {
             case .dashboardSofter: direction = "dashboard softer"
             }
         }
-        return "  \(dateISO) | \(rating) | \(truthText) | \(direction) | session=\(report.sessionRating ?? "—")"
+        return "  \(dateISO) | \(rating) | \(truthText) | \(direction) | \(sessions)"
     }
 }

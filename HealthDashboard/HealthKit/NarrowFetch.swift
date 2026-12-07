@@ -29,6 +29,9 @@ nonisolated struct FetchPlan {
     var scope: FetchScope
     /// The stored history the narrow fetch reuses (empty for a full fetch).
     var stored: [DailyHealthPoint]
+    /// S2: whether this fetch may issue the per-workout effort queries (false for background observer runs,
+    /// which read the effort cache only).
+    var queryEffort: Bool = true
 
     static let full = FetchPlan(scope: .full, stored: [])
 }
