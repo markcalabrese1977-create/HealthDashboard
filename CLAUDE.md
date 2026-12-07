@@ -20,3 +20,4 @@
 - Compute-once / display-many for bridge metrics; raw data stays in extractors.
 - Observability before fixes — root cause confirmed via diagnostic reads before any code is written.
 - Tests go red first to confirm aim before fixes are applied.
+- A mutation table must state, for every row, the file and line mutated and the exact test scope run (full suite unless stated). A table without these is not evidence.

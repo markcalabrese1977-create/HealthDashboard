@@ -29,7 +29,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 | R1 start | R1 | R0 device-checked on the install branch | 2026-12-20 |
 | R1 live review | R2 | compare preR1RawTruth with live verdicts against owner labels | 2026-12-27 |
 | R2 start | R2 | R1 exit gate met | 2026-12-27 |
-| R2 start prerequisite | R2 | score cutoffs (yellow and red) and the load term each pinned by an engine-level boundary fixture; mutation table clean | 2026-12-27 |
+| R2 start prerequisite | R2 | a deliberate engine-level fixture at each score cutoff and for the load term; mutation table (full suite) clean | 2026-12-27 |
 | R3 merge | R3 | device check on r3-fixed-sleep-need | 2026-12-13 |
 | R4 start | R4 | R2 exit gate met | 2027-01-15 |
 | Stack to main | all | device checks per branch, merge in order | 2026-12-13 |
