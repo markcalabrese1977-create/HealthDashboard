@@ -31,7 +31,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 | R1 live review | R2 | compare preR1RawTruth with live verdicts against owner labels | 2026-12-27 |
 | R2 start | R2 | R1 exit gate met | 2026-12-27 |
 | R2 start prerequisite | R2 | a deliberate engine-level fixture at each score cutoff and for the load term; mutation table (full suite) clean | 2026-12-27 |
-| R3 merge | R3 | device check on r3-fixed-sleep-need | 2026-12-13 |
+| R3 merge | R3 | device check on the install branch | 2026-12-13 |
 | R4 start | R4 | R2 exit gate met | 2027-01-15 |
 | Stack to main | all | device checks per branch, merge in order | 2026-12-13 |
 | evaluate() purity | R0b | stack merged to main | 2026-12-20 |
@@ -80,6 +80,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 
 - 2026-12-07 Session side of the self-report comes from Apple Effort plus EP mechanical load; manual session rating removed at owner's direction.
 - 2026-12-07 R0 device check passed 2026-12-07: two consecutive log days with signalScores, sums verified.
+- 2026-12-07 R3 integrated on r3-integration; install held until after the 2026-12-08 R1 morning reading.
 - 2026-12-07 R1 start gate amended to "R0 device-checked on the install branch". R1 is built ahead of R3 on owner instruction.
 - 2026-12-07 Owner labels: 11/10 and 11/23 should have been yellow; 11/16 green; 11/30 red was wrong; yellow was probably right; 12/05 should have been yellow; 12/06 yellow was right. R1 uses the recent-sick corroborator.
 - 2026-12-07 R1 rule: temp is corroborated by rhrUp3, rrUp10, 0.7 °C or more on three calendar-consecutive days with readings, or sick today or in the verdict log on any of the previous three days. Uncorroborated temp scores 0 at any size and does not count toward clusters, the convergence bonus or the sick force-red clause. The watch flag shows only when raw tempUp03 fired; the message sentence and the push block apply only at 0.7 °C or more. tempUp03 stays the raw flag in the log; tempCorroborated and preR1RawTruth are added.

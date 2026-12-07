@@ -22,7 +22,7 @@ nonisolated enum MetricTone: Equatable {
 /// Which baseline a delta is measured against; its label is what the UI says instead of "vs avg".
 nonisolated enum BaselineName: Equatable {
     case median28       // 28-day median of prior days, plausibility-filtered
-    case sleepTarget    // max(7 h, 28-day median sleep)
+    case sleepTarget    // fixed stated need, ReadinessTuning.sleepNeedHours (7.5 h)
     case norm28         // 28-day median efficiency
 
     var label: String {
@@ -53,7 +53,7 @@ nonisolated enum MetricBands {
     static let hrvUpFraction = 0.08          // pct > +8% awards +1 (+2 above +20%)
     static let hrvPlausible = 5.0...250.0
     static let sleepShortHours = 0.5         // target - cur > 0.5 deducts
-    static let sleepAboveHours = 0.5         // cur > median + 0.5 awards +1 (see tone(sleep:) note)
+    static let sleepAboveHours = 1.0         // cur > need + 1.0 awards +1 (R3); literal, pinned to ReadinessTuning by a test
     static let tempUpC = 0.2                 // d > +0.2 deducts when corroborated (R1); a drop is never scored
     static let respUpBrPerMin = 1.0          // d >= +1.0 deducts; a drop is never scored
     static let efficiencyDrop = 0.04         // d < -0.04 deducts; an improvement is never scored
@@ -75,9 +75,8 @@ nonisolated enum MetricBands {
         return .neutral
     }
 
-    /// `d` = sleep − target. The engine awards +1 at `cur > median + 0.5`; target = max(7, median), so the
-    /// two agree whenever the median is at least 7 h. Below that the engine can award +1 below target
-    /// (the #12 area, left alone): this rule then stays neutral rather than show a false green.
+    /// `d` = sleep − target, target = the fixed `sleepNeedHours` (R3). The engine deducts when short by more
+    /// than 0.5 h and awards +1 above need + 1.0 h, so tone and score read the same reference and agree.
     static func tone(sleepDelta d: Double) -> MetricTone {
         if d < -sleepShortHours { return .unfavorable }
         if d > sleepAboveHours { return .favorable }

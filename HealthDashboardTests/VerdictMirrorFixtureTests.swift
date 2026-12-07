@@ -8,7 +8,7 @@ import XCTest
 //
 // Baseline is ReadinessParityTests' 27 neutral days (rhr 65, hrv 30, sleep 8 / inBed 8.7, rr 15,
 // temp 36.5). Triggers used: hrvDown10 = hrv 26; rhrUp3 = rhr 68; tempUp03 = temp 36.9;
-// rrUp10 = rr 17.2 (2-day avg); sleepEffLow = sleep 8 with inBed 9.9; sleepShort1 = sleep <= 7.
+// rrUp10 = rr 17.2 (2-day avg); sleepEffLow = sleep 8 with inBed 9.9; sleepShort1 = sleep <= 6.5 (R3: need 7.5 - 1.0).
 final class VerdictMirrorFixtureTests: XCTestCase {
 
     private typealias P = ReadinessParityTests
@@ -119,7 +119,7 @@ final class VerdictMirrorFixtureTests: XCTestCase {
     // 6b. Uncorroborated temp as the would-be third cluster: the engine no longer counts it, so it is
     // yellow (two clusters), and the mirror, fed the record, agrees. The raw flag stays logged.
     func testThreeClustersWithUncorroboratedTempIsYellow() throws {
-        let r = try run(P.point(day: 28, hrv: 26, sleep: 7.0, inBed: 7.6, temp: 36.9))
+        let r = try run(P.point(day: 28, hrv: 26, sleep: 6.5, inBed: 7.1, temp: 36.9))
         XCTAssertTrue(r.rec.tempUp03)                                           // raw flag logged
         XCTAssertEqual(r.rec.tempCorroborated, false)
         XCTAssertFalse(r.inp.tempUp03)                                          // mirror input counts only corroborated temp

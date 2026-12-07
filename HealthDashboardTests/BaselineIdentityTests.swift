@@ -46,7 +46,7 @@ final class BaselineIdentityTests: XCTestCase {
 
         let rhrBase = try XCTUnwrap(median(w.compactMap { $0.restingHR }.filter { (35.0...110.0).contains($0) }))
         let hrvBase = try XCTUnwrap(median(w.compactMap { $0.hrvMS }.filter { (5.0...250.0).contains($0) }))
-        let sleepTarget = max(7.0, try XCTUnwrap(median(w.compactMap { $0.sleepHours })))
+        let sleepTarget = ReadinessTuning.sleepNeedHours   // R3: fixed need, not a median
         let tempBase = try XCTUnwrap(median(w.compactMap { $0.wristTempDeltaC }))
         let rrBase = try XCTUnwrap(median(w.compactMap { $0.respiratoryRate }))
 
