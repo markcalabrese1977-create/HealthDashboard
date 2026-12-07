@@ -102,7 +102,7 @@ nonisolated enum MetricPresentation {
                       valueText: cur.map { String(format: "%.2f", $0) }, unit: "°C",
                       decimals: 1, deltaUnit: "°C", name: .median28,
                       baselineText: { String(format: "%.2f °C", $0) },
-                      tone: { d, _ in MetricBands.tone(tempDelta: d) })
+                      tone: { d, _ in MetricBands.tone(tempDelta: d, corroborated: result.tempCorroborated) })
     }
 
     static func respRate(result: ReadinessResult, today: DailyHealthPoint?) -> MetricDisplay {

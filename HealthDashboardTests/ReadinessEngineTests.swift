@@ -368,8 +368,9 @@ final class ReadinessEngineTests: XCTestCase {
     }
 
     func testElevatedWristTempIsNegative() {
-        // Baseline temp series = all 36.5. Today = 37.3 (d = +0.8 → tempScore = −3).
-        let result = eval(history(today: point(day: 28, temp: 37.3)))
+        // Baseline temp series = all 36.5. Today = 37.3 (d = +0.8 → tempScore = −3). R1: temp scores only
+        // when corroborated, so RHR is up 3 bpm (rhrUp3).
+        let result = eval(history(today: point(day: 28, rhr: 68, temp: 37.3)))
         XCTAssertTrue(result.flags.contains("Wrist Temp ↑"))
         let d = result.drivers.first(where: { $0.label == "Wrist Temp" })
         XCTAssertTrue(d?.isNegative ?? false, "Elevated wrist temp must be a negative driver")

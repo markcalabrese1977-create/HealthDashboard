@@ -4,12 +4,6 @@ import Foundation
 // R1 replay diagnostic (DEBUG only, read-only). Replays the engine over the stored history and prints,
 // per day, what R1's temp-corroboration variants would have done. Stores nothing, changes no verdict.
 
-extension ReadinessTuning {
-    static let tempWatchMagnitudeC = 0.7
-    static let tempSustainDays = 3
-    static let tempSickCorroborationDays = 3
-}
-
 enum R1Replay {
     /// Set once the launch's replay has run (the dump runs once per app launch).
     static var hasRun = false
@@ -109,7 +103,7 @@ enum R1Replay {
     static func inputs(from r: DailyVerdictRecord, pain: Int = 0) -> Inputs? {
         guard let rec = r.rawRecovery, let s = r.signalScores else { return nil }
         return Inputs(recovery: rec, loadMod: s.loadMod, hrvConcern: r.hrvConcern, hrvDown10: r.hrvDown10,
-                      rhrUp3: r.rhrUp4, sleepShort1: r.sleepShort1, tempUp03: r.tempUp03, rrUp10: r.rrUp10,
+                      rhrUp3: r.rhrUp4, sleepShort1: r.sleepShort1, tempUp03: r.tempUp03 && (r.tempCorroborated ?? true), rrUp10: r.rrUp10,
                       sleepEffLow: r.sleepEffLow, sick: r.sick, pain: pain)
     }
 

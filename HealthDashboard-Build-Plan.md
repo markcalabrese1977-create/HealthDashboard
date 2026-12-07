@@ -4,22 +4,21 @@ Live plan only. History: HealthDashboard-Build-Plan-Archive.md. Git facts: run s
 
 ## Now
 
-- **R0 device check** — behavior-neutral engine pass (named constants; baselines on ReadinessResult; per-signal scores on DailyVerdictRecord) is merged into the install branch. Exit: install on device, confirm verdict, scores and flags are unchanged and the verdict log decodes old and new records.
+- **R1 device check** — temp corroboration is built on r1-temp-corroboration (behavior change). An uncorroborated wrist-temp rise scores 0, is not counted as a cluster, and shows a "Wrist Temp ↑ (watch)" flag; at +0.7 °C or more it also adds one sentence to the action message and blocks push. Exit: install on device, confirm a day with a raw temp rise and no RHR, RR, sick or three-day corroboration shows the watch flag and temp 0, and that the verdict log decodes old and new records (tempCorroborated, preR1RawTruth).
 
 ## Next
 
 Ordered.
 
 1. **R3 — fixed sleep need** (7.5 h, permanent design). Built on r3-fixed-sleep-need; device check pending. Gate: R3 merge.
-2. **R1 — temp corroboration.** Gate: R1 start. Spec below.
-3. **R2 — score-path gate.** Gate: R2 start. Spec below.
-4. **R0b — make evaluate() pure.** Gate: evaluate() purity.
-5. **R4 — HRV smallest worthwhile change.** Gate: R4 start. Spec below.
-6. **L1 — VO2max calibration.** Gate: L1 merge. Spec below.
-7. **L4 — Apple Health Age:** show Apple's number only if HealthKit exposes it; never build against private symbols. Gate: L4.
-8. **L2 — Strength** (EP e1RM projection, same pattern as mechanicalLoad). Scope not specified.
-9. **L3 — DXA body composition** (surface the existing DXA code as a marker). Scope not specified.
-10. **S1 — self-rating gate (parallel, owner decision).** Morning "how ready do you feel" rating before the verdict is shown, plus a session rating; display and storage only. Gate: Self-report review.
+2. **R2 — score-path gate.** Gate: R2 start. Spec below.
+3. **R0b — make evaluate() pure.** Gate: evaluate() purity.
+4. **R4 — HRV smallest worthwhile change.** Gate: R4 start. Spec below.
+5. **L1 — VO2max calibration.** Gate: L1 merge. Spec below.
+6. **L4 — Apple Health Age:** show Apple's number only if HealthKit exposes it; never build against private symbols. Gate: L4.
+7. **L2 — Strength** (EP e1RM projection, same pattern as mechanicalLoad). Scope not specified.
+8. **L3 — DXA body composition** (surface the existing DXA code as a marker). Scope not specified.
+9. **S1 — self-rating gate (parallel, owner decision).** Morning "how ready do you feel" rating before the verdict is shown, plus a session rating; display and storage only. Gate: Self-report review.
 
 Track L rule: independent markers, no fusion score; do not replicate Apple's Longevity tab.
 
@@ -27,7 +26,8 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 
 | Gate | Blocks | Exit criterion | Review by |
 |---|---|---|---|
-| R1 start | R1 | R0 merged to main and device-checked | 2026-12-20 |
+| R1 start | R1 | R0 device-checked on the install branch | 2026-12-20 |
+| R1 live review | R2 | compare preR1RawTruth with live verdicts against owner labels | 2026-12-27 |
 | R2 start | R2 | R1 exit gate met | 2026-12-27 |
 | R3 merge | R3 | device check on r3-fixed-sleep-need | 2026-12-13 |
 | R4 start | R4 | R2 exit gate met | 2027-01-15 |
@@ -67,7 +67,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-25 [unassigned] Delete merged branches (HD origin/readiness-gate-hold-messaging; EP fix/planmemory-inprogress, origin/feat/coach-first-mvp).
 - F-26 [unassigned] EP feat/in-app-guide to main, after the known-failures check.
 - F-27 [R1] A DEBUG replay (`SharedStore.dumpR1Replay()`, once per launch) prints, per stored day, what R1 variants A (as written), B (+ sick within 3 days) and C (B + yellow floor) would have changed; read it before deciding the open R1 questions.
-- F-28 [unassigned] Illness carryover or a third manual state ('under the weather'): 12/05 was green with recovery 0 while the owner was unwell; no measured signal showed it. Decide after the R1 replay.
+- F-28 [unassigned] Illness carryover floor, or a third manual state ('under the weather'): 12/05 was green with recovery 0 while the owner was unwell; no measured signal showed it. Decide after the R1 live review.
 - F-29 [unassigned] 14-day feel-vs-dashboard strip (self-report vs displayed verdict per day).
 - F-30 [unassigned] Disagreement scoreboard: counts with n, outcome bias labelled (a rating made before the verdict is not independent of how the day went).
 - F-31 [unassigned] Rate the morning question from the Watch.
@@ -76,6 +76,10 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 
 ## Decisions
 
+- 2026-12-07 R0 device check passed 2026-12-07: two consecutive log days with signalScores, sums verified.
+- 2026-12-07 R1 start gate amended to "R0 device-checked on the install branch". R1 is built ahead of R3 on owner instruction.
+- 2026-12-07 Owner labels: 11/10 and 11/23 should have been yellow; 11/16 green; 11/30 red was wrong; yellow was probably right; 12/05 should have been yellow; 12/06 yellow was right. R1 uses the recent-sick corroborator.
+- 2026-12-07 R1 rule: temp is corroborated by rhrUp3, rrUp10, 0.7 °C or more on three calendar-consecutive days with readings, or sick today or in the verdict log on any of the previous three days. Uncorroborated temp scores 0 at any size and does not count toward clusters, the convergence bonus or the sick force-red clause. The watch flag shows only when raw tempUp03 fired; the message sentence and the push block apply only at 0.7 °C or more. tempUp03 stays the raw flag in the log; tempCorroborated and preR1RawTruth are added.
 - 2026-12-06 Self-rating is collected before the verdict is shown and has no scoring effect: the engine, ReadinessTuning and DailyVerdictRecord never read it; only the display of today's verdict and values is withheld until it is answered or skipped.
 - 2026-12-06 R0 built and merged into device-test: named constants (cf84943), baselines on ReadinessResult (1ab384d), per-signal scores on DailyVerdictRecord (a9f2cde). Parity golden byte-identical; MetricBands engine-line comment refreshed. Device check pending.
 - 2026-12-06 CLAUDE.md carries the methodology invariants as live rules; the plan no longer restates them.
@@ -142,3 +146,9 @@ VO2max = the bridge keystone between readiness and longevity. Capture-first slic
 Capture protocol: steady-state segments 5–8 min at 60–85% max HR (≈102–145 bpm), 6–10 points in a rolling 90-day window, intensity spread across the submaximal range weighted over raw point count; each recorded as a strap-paired Apple Workout so HR lands in HealthKit.
 
 Exit gate before push/PR: one real strap-paired capture with stored HR verified against the Watch. Queued: edit-window display-anchor fix.
+- F-34 [after R1] Adopt red confirmation (the shadow verdict) as the item after R1.
+- F-35 [unassigned] Daily label capture, no scoring effect: morning self-rating recorded BEFORE the verdict is shown, plus a post-session rating. Purpose: score dashboard-vs-body disagreements against what happened next.
+- F-36 [unassigned] R1Replay mismatch marker should compare verdict and flags, not recovery only.
+- F-37 [R0b] evaluate() now reads the verdict log (recent-sick corroborator for temp); make it an input when evaluate() becomes pure.
+- F-38 [unassigned] R1Replay variants A/B/C are no-ops now that the engine applies the rule; retire them and keep the mirror.
+- F-39 [unassigned] Debug dumps only print after a foreground refresh; a launch on fresh data prints none. Print them once per launch.

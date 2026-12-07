@@ -20,6 +20,48 @@ enum ReadinessEngine {
         return max(0.0, min(ReadinessTuning.effClampMax, e))
     }
 
+    // MARK: - R1 temp corroboration helpers
+
+    /// Whole days since the Unix epoch for a "yyyy-MM-dd" string (UTC, so DST cannot shift it); nil if malformed.
+    private static func dayNumber(_ iso: String) -> Int? {
+        let p = iso.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 3 else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        guard let d = cal.date(from: DateComponents(year: p[0], month: p[1], day: p[2])) else { return nil }
+        return Int((d.timeIntervalSince1970 / 86_400).rounded())
+    }
+
+    /// True when the last `tempSustainDays` history entries are calendar-consecutive days, each with a temp
+    /// reading at or above `tempWatchMagnitudeC` over the median of its own prior (up to 28) days.
+    /// A missing day or a missing reading breaks the run.
+    private static func tempSustained(_ full: [DailyHealthPoint]) -> Bool {
+        let n = ReadinessTuning.tempSustainDays
+        guard full.count >= n else { return false }
+        var prevDay: Int?
+        for k in (full.count - n)..<full.count {
+            guard let day = dayNumber(full[k].dayISO), let cur = full[k].wristTempDeltaC else { return false }
+            if let prevDay, day != prevDay + 1 { return false }
+            prevDay = day
+            let prior = full[max(0, k - ReadinessTuning.baselineMaxDays)..<k].compactMap { $0.wristTempDeltaC }.sorted()
+            guard prior.count >= ReadinessTuning.tempBaselineMinSamples else { return false }
+            let mid = prior.count / 2
+            let base = prior.count % 2 == 1 ? prior[mid] : (prior[mid - 1] + prior[mid]) / 2.0
+            if cur - base < ReadinessTuning.tempWatchMagnitudeC { return false }
+        }
+        return true
+    }
+
+    /// True when the verdict log has a sick record on any of the `tempSickCorroborationDays` days before
+    /// `dayISO` (the evaluated history day, not the wall clock).
+    private static func sickInLog(before dayISO: String?) -> Bool {
+        guard let dayISO, let anchor = dayNumber(dayISO) else { return false }
+        let window = (anchor - ReadinessTuning.tempSickCorroborationDays)...(anchor - 1)
+        return SharedStore.loadVerdictLog().contains { rec in
+            rec.sick && (dayNumber(rec.dateISO).map(window.contains) ?? false)
+        }
+    }
+
     static func evaluate(history: [DailyHealthPoint], manual: ManualReadinessInputs) -> ReadinessResult {
 
         #if DEBUG
@@ -205,15 +247,56 @@ enum ReadinessEngine {
             if sleepEffScore < 0 { flags.append("Sleep quality ↓") }
         }
 
-        // Wrist temp score (delta vs baseline)
-        if let cur = today?.wristTempDeltaC, let base = tempBase {
-            let d = cur - base
-            if abs(d) <= ReadinessTuning.tempBandNeutral { tempScore = 0 }
-            else if d > ReadinessTuning.tempBandNeutral && d <= ReadinessTuning.tempBand1 { tempScore = -1 }
-            else if d > ReadinessTuning.tempBand1 && d <= ReadinessTuning.tempBand2 { tempScore = -2 }
-            else if d > ReadinessTuning.tempBand2 { tempScore = -3 }
-            if tempScore < 0 { flags.append("Wrist Temp ↑") }
+        // Cluster flags the temp corroboration reads. Hoisted from the cluster block below, unchanged:
+        // they depend only on the baselines and today's readings, not on any score.
+        // Tightened from 4.0 to 3.0 bpm now that RHR is sleep-window-derived — the cleaner
+        // signal makes smaller deviations meaningful. NOTE: stored in DailyVerdictRecord
+        // under the unchanged field name `rhrUp4` (verdict log schema is not being touched).
+        let rhrUp3: Bool = {
+            guard let cur = today?.restingHR,
+                  cur >= ReadinessTuning.rhrPlausibleMin, cur <= ReadinessTuning.rhrPlausibleMax,
+                  let base = rhrBase else { return false }
+            return (cur - base) >= ReadinessTuning.rhrUpClusterBpm
+        }()
+
+        // 2-day trailing average prevents a single noisy night from firing the cluster flag.
+        // Nightly RR jitters ±0.5 br/min; a one-day spike at threshold is indistinguishable
+        // from noise. rrScore (aggregate) still reads today's single sample — only this binary
+        // cluster flag uses the smoothed input.
+        let rrUp10: Bool = {
+            guard let base = rrBase else { return false }
+            let recentRR = Array(full.suffix(ReadinessTuning.rrSmoothingDays)).compactMap { $0.respiratoryRate }
+            guard !recentRR.isEmpty else { return false }
+            let avg = recentRR.reduce(0, +) / Double(recentRR.count)
+            return (avg - base) >= ReadinessTuning.rrUpClusterDelta
+        }()
+
+        // Wrist temp (delta vs baseline). RAW score and flag first; R1 then decides whether they count.
+        var rawTempScore = 0
+        let tempDeltaNow: Double? = {
+            guard let cur = today?.wristTempDeltaC, let base = tempBase else { return nil }
+            return cur - base
+        }()
+        if let d = tempDeltaNow {
+            if abs(d) <= ReadinessTuning.tempBandNeutral { rawTempScore = 0 }
+            else if d > ReadinessTuning.tempBandNeutral && d <= ReadinessTuning.tempBand1 { rawTempScore = -1 }
+            else if d > ReadinessTuning.tempBand1 && d <= ReadinessTuning.tempBand2 { rawTempScore = -2 }
+            else if d > ReadinessTuning.tempBand2 { rawTempScore = -3 }
         }
+        let tempUp03Raw: Bool = (tempDeltaNow ?? -Double.infinity) >= ReadinessTuning.tempUpClusterC
+
+        // R1: temp counts only when corroborated by RHR or RR, three calendar-consecutive days at
+        // >= tempWatchMagnitudeC, or sick today / in the log on the previous tempSickCorroborationDays days.
+        // Elevation only: a negative delta never scores and never reaches here with a raw signal.
+        // nil = no raw temp signal; false = raw signal, not corroborated (scores 0, not counted).
+        let tempCorroborated: Bool? = (rawTempScore < 0 || tempUp03Raw)
+            ? (rhrUp3 || rrUp10 || manual.isSick || tempSustained(full) || sickInLog(before: today?.dayISO))
+            : nil
+        tempScore = (tempCorroborated ?? true) ? rawTempScore : 0
+        if tempScore < 0 { flags.append("Wrist Temp ↑") }
+        // Watch: raw tempUp03 fired and nothing corroborated it. Smaller uncorroborated rises are silent.
+        let tempWatch = tempUp03Raw && tempCorroborated == false
+        if tempWatch { flags.append("Wrist Temp ↑ (watch)") }
 
         // SpO2 score (only if abnormal vs personal median)
         if let cur = today?.spo2Pct, let base = spo2Base {
@@ -248,6 +331,8 @@ enum ReadinessEngine {
         var recoveryScore =
             hrvScore + rhrScore + sleepScore + sleepEffScore + tempScore + spo2Score + rrScore
             + painScore + sickScore
+
+        let nonTempRecovery = recoveryScore - tempScore   // for the pre-R1 counterfactual below
 
         // MARK: - Load / Stress modifier (separate from recovery)
         // Still simple spike detector vs baseline medians.
@@ -322,37 +407,14 @@ enum ReadinessEngine {
             return totalDropPct >= ReadinessTuning.hrvTrendMinDropPct
         }()
 
-        // Tightened from 4.0 to 3.0 bpm now that RHR is sleep-window-derived — the cleaner
-        // signal makes smaller deviations meaningful. NOTE: stored in DailyVerdictRecord
-        // under the unchanged field name `rhrUp4` (verdict log schema is not being touched).
-        let rhrUp3: Bool = {
-            guard let cur = today?.restingHR,
-                  cur >= ReadinessTuning.rhrPlausibleMin, cur <= ReadinessTuning.rhrPlausibleMax,
-                  let base = rhrBase else { return false }
-            return (cur - base) >= ReadinessTuning.rhrUpClusterBpm
-        }()
-
         let sleepShort1: Bool = {
             guard let cur = today?.sleepHours else { return false }
             return cur <= (sleepTarget - 1.0)
         }()
 
-        let tempUp03: Bool = {
-            guard let cur = today?.wristTempDeltaC, let base = tempBase else { return false }
-            return (cur - base) >= ReadinessTuning.tempUpClusterC
-        }()
-
-        // 2-day trailing average prevents a single noisy night from firing the cluster flag.
-        // Nightly RR jitters ±0.5 br/min; a one-day spike at threshold is indistinguishable
-        // from noise. rrScore (aggregate) still reads today's single sample — only this binary
-        // cluster flag uses the smoothed input.
-        let rrUp10: Bool = {
-            guard let base = rrBase else { return false }
-            let recentRR = Array(full.suffix(ReadinessTuning.rrSmoothingDays)).compactMap { $0.respiratoryRate }
-            guard !recentRR.isEmpty else { return false }
-            let avg = recentRR.reduce(0, +) / Double(recentRR.count)
-            return (avg - base) >= ReadinessTuning.rrUpClusterDelta
-        }()
+        // R1: the COUNTED flag. Raw tempUp03 is `tempUp03Raw` (logged unchanged); it counts toward
+        // clusterCount, the convergence bonus and the sick force-red clause only when corroborated.
+        let tempUp03 = tempUp03Raw && (tempCorroborated ?? true)
 
         let sleepEffLow: Bool = {
             guard let effCur = ReadinessEngine.efficiency(asleep: today?.sleepHours, inBed: today?.sleepInBedHours),
@@ -401,11 +463,11 @@ enum ReadinessEngine {
         // Shared verdict logic: thresholds, cluster count, and force rules are identical
         // whether load is included or excluded. Called twice — once with total (full verdict)
         // and once with recoveryScore alone (load-stripped verdict for gate-origin detection).
-        func verdictFor(_ score: Int) -> ReadinessStatus {
+        func verdictFor(_ score: Int, clusters: Int, forceRed: Bool, forceYellow: Bool) -> ReadinessStatus {
             var v: ReadinessStatus
             if score <= redTotalCutoff {
                 v = .red
-            } else if clusterCount >= ReadinessTuning.forceYellowClusters || score <= yellowTotalCutoff {
+            } else if clusters >= ReadinessTuning.forceYellowClusters || score <= yellowTotalCutoff {
                 v = .yellow
             } else {
                 v = .green
@@ -415,10 +477,23 @@ enum ReadinessEngine {
             return v
         }
 
-        var truth = verdictFor(total)
+        var truth = verdictFor(total, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow)
         // Load-stripped verdict: same rules, loadMod excluded. Stored in the log so the
         // hysteresis gate can distinguish a load-origin yellow from a recovery-driven one.
-        let rawRecoveryTruth = verdictFor(recoveryScore)
+        let rawRecoveryTruth = verdictFor(recoveryScore, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow)
+
+        // R1 counterfactual: the raw verdict the pre-R1 rule would have given (raw temp score, raw tempUp03
+        // counted everywhere), through the SAME verdictFor. Logged as preR1RawTruth so the live verdicts can
+        // be compared with owner labels.
+        let clusterCountPreR1 = clusterCount + ((tempUp03Raw && !tempUp03) ? 1 : 0)
+        let convergenceBonusPreR1 = (clusterCountPreR1 >= ReadinessTuning.convergenceMinClusters) ? ReadinessTuning.convergencePenalty : 0
+        let recoveryPreR1 = nonTempRecovery + rawTempScore + convergenceBonusPreR1
+        let forceYellowPreR1 = clusterCountPreR1 >= ReadinessTuning.forceYellowClusters
+        let forceRedPreR1 = clusterCountPreR1 >= ReadinessTuning.forceRedClusters
+            || (manual.isSick && (hrvDown10 || rhrUp3 || tempUp03Raw || sleepShort1 || rrUp10))
+            || (pain >= ReadinessTuning.painForceRedMinLevel && recoveryPreR1 <= ReadinessTuning.painForceRedRecoveryMax)
+        let preR1RawTruth = verdictFor(recoveryPreR1 + loadMod, clusters: clusterCountPreR1,
+                                       forceRed: forceRedPreR1, forceYellow: forceYellowPreR1)
 
         // MARK: - Hysteresis gate (Option A: consecutive-day confirmation for Yellow→Green)
         // Raw computed verdict is stored to the log unconditionally every run.
@@ -448,7 +523,7 @@ enum ReadinessEngine {
                 hrvConcern: hrvConcern,
                 rhrUp4: rhrUp3,
                 sleepShort1: sleepShort1,
-                tempUp03: tempUp03,
+                tempUp03: tempUp03Raw,   // RAW flag, unchanged in meaning; the counted flag is tempUp03Raw && tempCorroborated
                 rrUp10: rrUp10,
                 sleepEffLow: sleepEffLow,
                 sick: sickFlag,
@@ -457,7 +532,9 @@ enum ReadinessEngine {
                     hrv: hrvScore, rhr: rhrScore, sleep: sleepScore, sleepEff: sleepEffScore,
                     temp: tempScore, spo2: spo2Score, rr: rrScore, pain: painScore, sick: sickScore,
                     convergenceBonus: convergenceBonus, loadMod: loadMod
-                )
+                ),
+                tempCorroborated: tempCorroborated,
+                preR1RawTruth: preR1RawTruth
             )
         )
 
@@ -517,7 +594,7 @@ enum ReadinessEngine {
             (truth == .green)
             && !hrvDown10
             && !rhrUp3
-            && !tempUp03
+            && !(tempUp03 || (tempWatch && (tempDeltaNow ?? 0) >= ReadinessTuning.tempWatchMagnitudeC))
             && !rrUp10
             && !sleepEffLow
             && pain <= ReadinessTuning.pushMaxPain
@@ -534,7 +611,7 @@ enum ReadinessEngine {
             (rawRecoveryTruth == .green && !(truth == .yellow && rawTruth == .green))
             && !hrvDown10
             && !rhrUp3
-            && !tempUp03
+            && !(tempUp03 || (tempWatch && (tempDeltaNow ?? 0) >= ReadinessTuning.tempWatchMagnitudeC))
             && !rrUp10
             && !sleepEffLow
             && pain <= ReadinessTuning.pushMaxPain
@@ -544,7 +621,7 @@ enum ReadinessEngine {
         // Watch (WatchRootView reads actionTitle/actionMessage directly off the result) both
         // inherit these — so the gate-hold narration is authored HERE, not in presentation().
         let actionTitle: String
-        let actionMessage: String
+        let actionMessageBase: String
 
         // Gate hold: raw verdict is green but the display is held amber for one-day
         // confirmation. action is green here (see above) while truth is amber — narrate the
@@ -553,24 +630,29 @@ enum ReadinessEngine {
 
         if gateHoldGreen {
             actionTitle = ReadinessHoldCopy.title
-            actionMessage = ReadinessHoldCopy.message
+            actionMessageBase = ReadinessHoldCopy.message
         } else {
             switch action {
             case .green:
                 actionTitle = canPushKeyLift ? "Train normally (push allowed)" : "Train normally"
-                actionMessage = canPushKeyLift
+                actionMessageBase = canPushKeyLift
                     ? "Run plan as written. You may push one key lift if form stays clean and effort is honest."
                     : "Run plan as written. Keep it clean—no extra cost or hero sets today."
             case .yellow:
                 actionTitle = "Train with guardrails"
-                actionMessage = """
+                actionMessageBase = """
                 Run the plan, but avoid top-end effort. Stay honest with RIR and skip any push or intensifier work. If something feels off early, adjust instead of forcing it.
                 """
             case .red:
                 actionTitle = "Reduce cost today"
-                actionMessage = "Reduce: choose the lowest-cost version of training (lighter loads and/or fewer sets). No intensifiers, no grinders."
+                actionMessageBase = "Reduce: choose the lowest-cost version of training (lighter loads and/or fewer sets). No intensifiers, no grinders."
             }
         }
+
+        // R1: an uncorroborated rise at or above the watch magnitude (the same condition that blocks push)
+        // gets one extra sentence, authored here so the card and the Watch inherit it.
+        let tempWatchVisible = tempWatch && (tempDeltaNow ?? 0) >= ReadinessTuning.tempWatchMagnitudeC
+        let actionMessage = tempWatchVisible ? actionMessageBase + " " + TempWatchCopy.sentence : actionMessageBase
 
         // Keep flags short and useful
         let uniqueFlags = Array(Dictionary(grouping: flags, by: { $0 }).keys).prefix(ReadinessTuning.maxFlags)
@@ -798,7 +880,8 @@ enum ReadinessEngine {
             tempBase: tempBase,
             rrBase: rrBase,
             spo2Base: spo2Base,
-            trimpBase: trimpBase
+            trimpBase: trimpBase,
+            tempCorroborated: tempCorroborated
         )
     }
 }

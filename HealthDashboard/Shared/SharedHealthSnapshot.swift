@@ -450,6 +450,13 @@ struct DailyVerdictRecord: Codable, Equatable {
     // this field existed (decodeIfPresent), same pattern as rawRecovery.
     let signalScores: SignalScores?
 
+    // R1 (additive, optional, forward-only). `tempUp03` above stays the RAW flag.
+    //   tempCorroborated: nil = no raw temp signal that day; false = raw signal not corroborated
+    //                     (temp scored 0, tempUp03 not counted); true = corroborated (scored as before).
+    //   preR1RawTruth:    the raw verdict the pre-R1 rule would have given, from the same verdictFor.
+    let tempCorroborated: Bool?
+    let preR1RawTruth: ReadinessStatus?
+
     init(
         dateISO: String,
         rawTotal: Int,
@@ -465,7 +472,9 @@ struct DailyVerdictRecord: Codable, Equatable {
         sleepEffLow: Bool = false,
         sick: Bool = false,
         rawRecoveryTruth: ReadinessStatus,
-        signalScores: SignalScores? = nil
+        signalScores: SignalScores? = nil,
+        tempCorroborated: Bool? = nil,
+        preR1RawTruth: ReadinessStatus? = nil
     ) {
         self.dateISO = dateISO
         self.rawTotal = rawTotal
@@ -482,6 +491,8 @@ struct DailyVerdictRecord: Codable, Equatable {
         self.sick = sick
         self.rawRecoveryTruth = rawRecoveryTruth
         self.signalScores = signalScores
+        self.tempCorroborated = tempCorroborated
+        self.preR1RawTruth = preR1RawTruth
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -489,6 +500,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         case hrvDown10, hrvDownTrend, hrvConcern, rhrUp4, sleepShort1, tempUp03, rrUp10, sleepEffLow, sick
         case rawRecoveryTruth
         case signalScores
+        case tempCorroborated, preR1RawTruth
     }
 
     init(from decoder: Decoder) throws {
@@ -511,6 +523,8 @@ struct DailyVerdictRecord: Codable, Equatable {
         // Old records default to rawTruth → gate-skip stays disabled for those days.
         rawRecoveryTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .rawRecoveryTruth) ?? rawTruth
         signalScores = try c.decodeIfPresent(SignalScores.self, forKey: .signalScores)   // nil for older records
+        tempCorroborated = try c.decodeIfPresent(Bool.self, forKey: .tempCorroborated)
+        preR1RawTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .preR1RawTruth)
     }
 }
 
@@ -547,6 +561,12 @@ enum ReadinessHoldCopy {
     static let title = "Recovery looks good — confirming"
     static let subline = "Confirming before clearing"
     static let message = "Recovery is green today. We’re confirming it with another day of data before clearing the badge to green — train normally and keep it clean, no extra cost or hero sets."
+}
+
+// R1: the one sentence appended to actionMessage when an uncorroborated temp rise is at or above
+// `ReadinessTuning.tempWatchMagnitudeC` (the same condition that blocks push).
+enum TempWatchCopy {
+    static let sentence = "Wrist temp is up with nothing corroborating it. Watching, not scoring."
 }
 
 // Yellow driven purely by training/activity LOAD (no negative recovery drivers). Attributes
@@ -691,6 +711,11 @@ struct ReadinessResult: Codable, Equatable {
     var rrBase: Double? = nil
     var spo2Base: Double? = nil
     var trimpBase: Double? = nil
+
+    // R1: true = a raw temp signal was corroborated (scored as before); false = it fired but was not
+    // (temp scored 0, not counted); nil = no raw temp signal, or encoded before this field existed.
+    // Display-only: the temp tile uses it for tone.
+    var tempCorroborated: Bool? = nil
 }
 extension ReadinessResult {
     /// Inert placeholder shown only for the instant between view creation and the
@@ -1382,7 +1407,7 @@ enum SharedStore {
     static func dumpSubThresholdYellows() -> SubThresholdYellowSummary {
         let entries = loadVerdictLog()
         func flagCount(_ e: DailyVerdictRecord) -> Int {
-            [e.hrvConcern, e.rhrUp4, e.sleepShort1, e.tempUp03, e.rrUp10, e.sleepEffLow, e.sick]
+            [e.hrvConcern, e.rhrUp4, e.sleepShort1, e.tempUp03 && (e.tempCorroborated ?? true), e.rrUp10, e.sleepEffLow, e.sick]
                 .filter { $0 }.count
         }
 

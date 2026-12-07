@@ -79,13 +79,19 @@ final class MetricToneTests: XCTestCase {
 
     // MARK: Wrist temp (only a rise > +0.2 °C scores)
     func testWristTemp() {
-        func h(_ today: Double) -> [DailyHealthPoint] {
-            F.history(prior: { _, p in p.wristTempDeltaC = 36.6 }, today: { $0.wristTempDeltaC = today })
+        // R1: temp scores only when corroborated. `corroborated` adds RHR +3.1 (rhrUp3) on today.
+        func h(_ today: Double, corroborated: Bool = true) -> [DailyHealthPoint] {
+            F.history(prior: { _, p in p.wristTempDeltaC = 36.6; p.restingHR = 60 },
+                      today: { $0.wristTempDeltaC = today; $0.restingHR = corroborated ? 63.1 : 60 })
         }
         let t: (ReadinessResult, DailyHealthPoint?) -> MetricTone = { MetricPresentation.wristTemp(result: $0, today: $1).tone }
         check("+0.19", h(36.79), driver: "Wrist Temp", tone: t, expect: .neutral)
         check("+0.21", h(36.81), driver: "Wrist Temp", tone: t, expect: .unfavorable)
         check("-0.32", h(36.28), driver: "Wrist Temp", tone: t, expect: .neutral)
+        // Uncorroborated: the engine scores 0, so the tile is neutral at any size (R1).
+        check("+0.21 uncorroborated", h(36.81, corroborated: false), driver: "Wrist Temp", tone: t, expect: .neutral)
+        check("+0.5 uncorroborated", h(37.1, corroborated: false), driver: "Wrist Temp", tone: t, expect: .neutral)
+        check("+1.07 uncorroborated", h(37.67, corroborated: false), driver: "Wrist Temp", tone: t, expect: .neutral)
         // R1 (memory): a -0.5 °C drop scores 0 — no flag, no driver — and is neutral on screen.
         let low = F.history(prior: { _, p in p.wristTempDeltaC = 36.6 }, today: { $0.wristTempDeltaC = 36.1 })
         let r = F.evaluate(low)
