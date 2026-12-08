@@ -4,22 +4,21 @@ Live plan only. History: HealthDashboard-Build-Plan-Archive.md. Git facts: run s
 
 ## Now
 
-- **R1 device check** — temp corroboration is built on r1-temp-corroboration (behavior change). An uncorroborated wrist-temp rise scores 0, is not counted as a cluster, and shows a "Wrist Temp ↑ (watch)" flag; at +0.7 °C or more it also adds one sentence to the action message and blocks push. Exit: install on device, confirm a day with a raw temp rise and no RHR, RR, sick or three-day corroboration shows the watch flag and temp 0, and that the verdict log decodes old and new records (tempCorroborated, preR1RawTruth).
+- **R3 device check** — the sleep target is the fixed stated need of 7.5 h (permanent design), not a rolling median. Sleep duration scores 0 at up to 0.5 h short, -1 to 1.5 h, -2 to 2.5 h, -3 beyond; the tile, the driver row and the sleepShort1 flag all read the same 7.5 h. Exit: install on device, confirm the sleep tile delta and the Sleep driver row show the same "N h under target" figure on a short night, no "vs avg" wording remains, and the verdict log still decodes.
 
 ## Next
 
 Ordered.
 
-1. **R3 — fixed sleep need** (7.5 h, permanent design). Built on r3-fixed-sleep-need; device check pending. Gate: R3 merge.
-2. **R2 — score-path gate.** Gate: R2 start. Spec below.
-3. **R0b — make evaluate() pure.** Gate: evaluate() purity.
-4. **R4 — HRV smallest worthwhile change.** Gate: R4 start. Spec below.
-5. **L1 — VO2max calibration.** Gate: L1 merge. Spec below.
-6. **L4 — Apple Health Age:** show Apple's number only if HealthKit exposes it; never build against private symbols. Gate: L4.
-7. **L2 — Strength** (EP e1RM projection, same pattern as mechanicalLoad). Scope not specified.
-8. **L3 — DXA body composition** (surface the existing DXA code as a marker). Scope not specified.
-9. **S1 — self-rating gate (parallel, owner decision).** Morning "how ready do you feel" rating before the verdict is shown, plus a session rating; display and storage only. Gate: Self-report review.
-10. **S2 — session effort from Apple Effort + EP load (parallel, owner decision).** Built on s2-session-effort; display and storage only. Exit: on device, the 2026-12-05 Traditional Strength Training workout (2:16-3:09 PM) shows effort 6, source user, in the self-report dump.
+1. **R2 — score-path gate.** Gate: R2 start. Spec below.
+2. **R0b — make evaluate() pure.** Gate: evaluate() purity.
+3. **R4 — HRV smallest worthwhile change.** Gate: R4 start. Spec below.
+4. **L1 — VO2max calibration.** Gate: L1 merge. Spec below.
+5. **L4 — Apple Health Age:** show Apple's number only if HealthKit exposes it; never build against private symbols. Gate: L4.
+6. **L2 — Strength** (EP e1RM projection, same pattern as mechanicalLoad). Scope not specified.
+7. **L3 — DXA body composition** (surface the existing DXA code as a marker). Scope not specified.
+8. **S1 — self-rating gate (parallel, owner decision).** Morning "how ready do you feel" rating before the verdict is shown, plus a session rating; display and storage only. Gate: Self-report review.
+9. **S2 — session effort from Apple Effort + EP load (parallel, owner decision).** Built on s2-session-effort; display and storage only. Exit: on device, the 2026-12-05 Traditional Strength Training workout (2:16-3:09 PM) shows effort 6, source user, in the self-report dump.
 
 Track L rule: independent markers, no fusion score; do not replicate Apple's Longevity tab.
 
@@ -31,7 +30,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 | R1 live review | R2 | compare preR1RawTruth with live verdicts against owner labels | 2026-12-27 |
 | R2 start | R2 | R1 exit gate met | 2026-12-27 |
 | R2 start prerequisite | R2 | a deliberate engine-level fixture at each score cutoff and for the load term; mutation table (full suite) clean | 2026-12-27 |
-| R3 merge | R3 | device check on r3-fixed-sleep-need | 2026-12-13 |
+| R3 merge | R3 | device check on the install branch | 2026-12-13 |
 | R4 start | R4 | R2 exit gate met | 2027-01-15 |
 | Stack to main | all | device checks per branch, merge in order | 2026-12-13 |
 | evaluate() purity | R0b | stack merged to main | 2026-12-20 |
@@ -75,11 +74,15 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-31 [unassigned] Rate the morning question from the Watch.
 - F-32 [unassigned] The self-report store (health.selfReport.v1) has no backup and no export.
 - F-33 [unassigned] Trends card hides body-trend rows while the self-rating gate is up.
+- F-47 [unassigned] Review the hysteresis hold against morning ratings once 30 are collected.
 
 ## Decisions
 
+- 2026-12-08 R1 device check passed 2026-12-08: the corroborated case was seen 12/07; on 12/08 wrist temp returned to baseline, raw green, preR1 green.
+- 2026-12-08 First rating/verdict disagreement 12/08: owner rated ready, raw verdict green, display held at yellow by the one-day hold.
 - 2026-12-07 Session side of the self-report comes from Apple Effort plus EP mechanical load; manual session rating removed at owner's direction.
 - 2026-12-07 R0 device check passed 2026-12-07: two consecutive log days with signalScores, sums verified.
+- 2026-12-07 R3 integrated on r3-integration; install held until after the 2026-12-08 R1 morning reading.
 - 2026-12-07 R1 start gate amended to "R0 device-checked on the install branch". R1 is built ahead of R3 on owner instruction.
 - 2026-12-07 Owner labels: 11/10 and 11/23 should have been yellow; 11/16 green; 11/30 red was wrong; yellow was probably right; 12/05 should have been yellow; 12/06 yellow was right. R1 uses the recent-sick corroborator.
 - 2026-12-07 R1 rule: temp is corroborated by rhrUp3, rrUp10, 0.7 °C or more on three calendar-consecutive days with readings, or sick today or in the verdict log on any of the previous three days. Uncorroborated temp scores 0 at any size and does not count toward clusters, the convergence bonus or the sick force-red clause. The watch flag shows only when raw tempUp03 fired; the message sentence and the push block apply only at 0.7 °C or more. tempUp03 stays the raw flag in the log; tempCorroborated and preR1RawTruth are added.

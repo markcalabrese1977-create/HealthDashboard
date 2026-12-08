@@ -55,25 +55,29 @@ final class MetricToneTests: XCTestCase {
         XCTAssertEqual(d.baselineValue ?? 0, 25, accuracy: 1e-9)
     }
 
-    // MARK: Sleep (short > 0.5 h vs target; +1 above median + 0.5)
-    func testSleepBandsMedianAtOrAboveSeven() {
+    // MARK: Sleep (short > 0.5 h vs the fixed 7.5 h need; +1 above need + 1.0)
+    func testSleepBandsAgainstFixedNeed() {
         func h(_ today: Double) -> [DailyHealthPoint] {
             F.history(prior: { _, p in p.sleepHours = 8.0 }, today: { $0.sleepHours = today })
         }
         let t: (ReadinessResult, DailyHealthPoint?) -> MetricTone = { MetricPresentation.sleep(result: $0, today: $1).tone }
-        check("-0.5", h(7.5), driver: "Sleep", tone: t, expect: .neutral)
-        check("-0.6", h(7.4), driver: "Sleep", tone: t, expect: .unfavorable)
-        check("+0.5", h(8.5), driver: "Sleep", tone: t, expect: .neutral)
-        check("+0.6", h(8.6), driver: "Sleep", tone: t, expect: .favorable)
+        check("-0.5", h(7.0), driver: "Sleep", tone: t, expect: .neutral)
+        check("-0.6", h(6.9), driver: "Sleep", tone: t, expect: .unfavorable)
+        check("+1.0", h(8.5), driver: "Sleep", tone: t, expect: .neutral)
+        check("+1.1", h(8.6), driver: "Sleep", tone: t, expect: .favorable)
     }
 
-    /// DOCUMENTED DIVERGENCE (#12 area, engine untouched): with a median under 7 h the engine awards +1 at
-    /// `cur > median + 0.5`, which can be below the 7 h target. Tone stays neutral rather than show a green
-    /// for a night that is short of target. This test fails if either side changes.
-    func testSleepKnownDivergenceBelowSevenHourMedian() {
+    func testSleepBandConstantsMatchEngineTuning() {
+        XCTAssertEqual(MetricBands.sleepAboveHours, ReadinessTuning.sleepRecoveryNightMarginHours)
+        XCTAssertEqual(MetricBands.sleepShortHours, ReadinessTuning.sleepNoPenaltyMaxShortHours)
+    }
+
+    /// R3 closed the old divergence: with a 6.5 h median the engine no longer awards +1 below need.
+    /// 7.1 h is 0.4 h short of the fixed 7.5 h need: score 0 and tone neutral, whatever the median.
+    func testSleepNoDivergenceWithLowMedian() {
         let hist = F.history(prior: { _, p in p.sleepHours = 6.5 }, today: { $0.sleepHours = 7.1 })
         let r = F.evaluate(hist)
-        XCTAssertEqual(F.engineSign(r, driver: "Sleep"), 1, "engine awards +1 (7.1 > 6.5 + 0.5)")
+        XCTAssertEqual(F.engineSign(r, driver: "Sleep"), 0, "engine scores 0 (0.4 h short of 7.5)")
         XCTAssertEqual(MetricPresentation.sleep(result: r, today: hist.last).tone, .neutral)
     }
 

@@ -76,9 +76,9 @@ final class TempCorroborationTests: XCTestCase {
         try run(P.history(today: today), manual: manual, file: file, line: line)
     }
 
-    /// 12/06 shape: RHR +2.4 (-1), sleep 7.4 (-1), efficiency .85 vs .92 (-1), temp +0.62 (-2); one cluster (tempUp03).
+    /// 12/06 shape: RHR +2.4 (-1), sleep 6.9 (-1 under the 7.5 h need), efficiency .85 vs .92 (-1), temp +0.62 (-2); one cluster (tempUp03).
     private func dec6(temp: Double = 37.12) -> DailyHealthPoint {
-        P.point(day: 28, rhr: 67.4, sleep: 7.4, inBed: 8.7, temp: temp)
+        P.point(day: 28, rhr: 67.4, sleep: 6.9, inBed: 8.1, temp: temp)
     }
 
     /// Baseline days 1...27 with `tweak` applied to the day numbers it names, then today.
@@ -173,7 +173,7 @@ final class TempCorroborationTests: XCTestCase {
     // MARK: 4, 5, 7. clusters
 
     func test4_threeClustersWithUncorroboratedTempAsThirdIsYellowNotRed() throws {
-        let o = try run(today: P.point(day: 28, hrv: 26, sleep: 7.0, inBed: 7.6, temp: 36.9))
+        let o = try run(today: P.point(day: 28, hrv: 26, sleep: 6.5, inBed: 7.1, temp: 36.9))
         XCTAssertEqual(o.rec.preR1RawTruth, .red, "the old rule counted temp as the third cluster")
         XCTAssertEqual(o.rec.rawTruth, .yellow)
         XCTAssertEqual(o.rec.rawRecoveryTruth, .yellow, "rawRecoveryTruth uses the same verdictFor with the R1 inputs")
@@ -304,7 +304,7 @@ final class TempCorroborationTests: XCTestCase {
     func test10_preR1RawTruthEqualsTheOldVerdict() throws {
         XCTAssertEqual(try run(today: P.point(day: 28, temp: 37.57)).rec.preR1RawTruth, .green, "fixture 1")
         XCTAssertEqual(try run(today: dec6()).rec.preR1RawTruth, .yellow, "fixture 3: old recovery -5")
-        XCTAssertEqual(try run(today: P.point(day: 28, hrv: 26, sleep: 7.0, inBed: 7.6, temp: 36.9)).rec.preR1RawTruth, .red, "fixture 4")
+        XCTAssertEqual(try run(today: P.point(day: 28, hrv: 26, sleep: 6.5, inBed: 7.1, temp: 36.9)).rec.preR1RawTruth, .red, "fixture 4")
     }
 
     func testRawRecoveryTruthUsesTheR1Inputs() throws {

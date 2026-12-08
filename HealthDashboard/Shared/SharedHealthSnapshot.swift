@@ -701,7 +701,7 @@ struct ReadinessResult: Codable, Equatable {
     var canPushKeyLiftWithoutLoad: Bool? = nil
 
     // The baselines evaluate() already computes and scores against, exposed unchanged (additive, not read
-    // by any consumer yet). `sleepTarget` is the engine's sleep reference (today: max(7.0, median)).
+    // by any consumer yet). `sleepTarget` is the engine's sleep reference (R3: the fixed ReadinessTuning.sleepNeedHours, 7.5 h).
     // `tempBase` is nil with fewer than 3 baseline samples. `trimpBase` is the median of positive baseline TRIMP.
     //   nil = not populated (snapshots/payloads encoded before these fields existed, `.empty`) or no data
     var rhrBase: Double? = nil
