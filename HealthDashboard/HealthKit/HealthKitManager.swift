@@ -438,39 +438,39 @@ final class HealthKitManager {
                 }
 
                 // MARK: - Compute daily TRIMP (Bannister)
-                // TRIMP = Σ duration_min × HRr × 0.64 × e^(1.92 × HRr)
-                // HRr = (avgHR − restHR) / (maxHR − restHR)
+                // TRIMP = Σ duration_min × HRr × 0.64 × e^(1.92 × HRr), HRr = (avgHR − restHR) / (maxHR − restHR).
+                // Per-workout avgHR comes from the cache where allowed (see WorkoutHRCache); TRIMP itself is
+                // recomputed every fetch from it, the day's resting HR and the pinned max HR (DailyTrimp).
+                // A narrow scope only counts when the window is the full 28 days (same guard as signalStart).
+                let workoutsByDay: [String: [WorkoutRef]] = Dictionary(uniqueKeysWithValues: workoutSummary.map { dayISO, day in
+                    (dayISO, day.workouts.map {
+                        WorkoutRef(uuid: $0.uuid.uuidString, dayISO: dayISO, start: $0.startDate,
+                                   end: $0.endDate, duration: $0.duration)
+                    })
+                })
+                let hrWorkouts = workoutSummary.values.flatMap { $0.workouts }
+                let hrRefs = workoutsByDay.values.flatMap { $0 }
+                let hrByUUID = Dictionary(uniqueKeysWithValues: hrWorkouts.map { ($0.uuid.uuidString, $0) })
+                let resolution = await WorkoutHRCache.resolve(
+                    workouts: hrRefs,
+                    scope: signalStart == nil ? .full : plan.scope,
+                    cache: WorkoutHRCache.load(), now: now
+                ) { [self] ref in
+                    guard let hk = hrByUUID[ref.uuid] else { return nil }
+                    return (try? await self.fetchWorkoutHR(for: hk))?.avgHR
+                }
+                WorkoutHRCache.save(resolution.cache)
+                let estimatedMaxHR = Self.confirmedMaxHR
+                let daily = DailyTrimp.compute(workoutsByDay: workoutsByDay, avgHR: resolution.avgHR,
+                                               restingHR: rhr, maxHR: estimatedMaxHR)
+                let dailyTrimpDict = daily.trimp
+                let dailyAvgHRDict = daily.avgHR
 
-                var dailyTrimpDict: [String: Double] = [:]
-                var dailyAvgHRDict: [String: Double] = [:]
-
-                let allWorkouts = workoutSummary.values.flatMap { $0.workouts }
-
-                // Fetch avg HR per workout concurrently
-        struct WorkoutHREntry {
-                            let avgHR: Double
-                            let peakHR: Double
-                        }
-                        var workoutHRDict: [String: WorkoutHREntry] = [:]
-                        await withTaskGroup(of: (String, WorkoutHREntry?).self) { group in
-                            for w in allWorkouts {
-                                group.addTask {
-                                    guard let summary = try? await self.fetchWorkoutHR(for: w) else {
-                                        return (w.uuid.uuidString, nil)
-                                    }
-                                    return (w.uuid.uuidString, WorkoutHREntry(avgHR: summary.avgHR, peakHR: summary.peakHR))
-                                }
-                            }
-                            for await (uuid, entry) in group {
-                                if let entry { workoutHRDict[uuid] = entry }
-                            }
-                        }
-
-                        // S2: Apple Effort per workout, cached by uuid (WorkoutEffortCache). Foreground and user-tap fetches
+                // S2: Apple Effort per workout, cached by uuid (WorkoutEffortCache). Foreground and user-tap fetches
                 // query HealthKit for workouts without a final entry; background runs read the cache only. Display
                 // and storage only: nothing in scoring reads this.
                 do {
-                    let effortByUUID = Dictionary(uniqueKeysWithValues: allWorkouts.map { ($0.uuid.uuidString, $0) })
+                    let effortByUUID = Dictionary(uniqueKeysWithValues: hrWorkouts.map { ($0.uuid.uuidString, $0) })
                     let effortRefs: [EffortWorkoutRef] = summaryDays(workoutSummary).flatMap { dayISO, day in
                         day.workouts.map {
                             EffortWorkoutRef(uuid: $0.uuid.uuidString, dayISO: dayISO, start: $0.startDate, end: $0.endDate,
@@ -490,44 +490,16 @@ final class HealthKitManager {
                     #endif
                 }
 
-                // maxHR is PINNED to the confirmed value — no longer derived from
-                        // observedPeakHR/0.85 (that drifted the load-control each run).
-                        // observedPeakHR is kept for the DEBUG comparison only.
-        let observedPeakHR = workoutHRDict.values.map { $0.peakHR }.max() ?? 0
-                        let estimatedMaxHR = Self.confirmedMaxHR
-
-                for (dayISO, summary) in workoutSummary {
-                    let restHR = rhr[dayISO] ?? 60.0
-                    var dayTrimp = 0.0
-                    var dayHRSum = 0.0
-                    var dayHRCount = 0
-
-                    for w in summary.workouts {
-                                            guard let avgHR = workoutHRDict[w.uuid.uuidString]?.avgHR else { continue }
-                        let durationMin = w.duration / 60.0
-                        let hrr = max(0, min(1, (avgHR - restHR) / (estimatedMaxHR - restHR)))
-                        let trimp = durationMin * hrr * 0.64 * exp(1.92 * hrr)
-                        dayTrimp += trimp
-                        dayHRSum += avgHR
-                        dayHRCount += 1
-                    }
-
-                    if dayTrimp > 0 { dailyTrimpDict[dayISO] = dayTrimp }
-                    if dayHRCount > 0 { dailyAvgHRDict[dayISO] = dayHRSum / Double(dayHRCount) }
-                                    }
-
-                                    #if DEBUG
-        print("💪 estimatedMaxHR=\(String(format: "%.0f", estimatedMaxHR)) observedPeakHR=\(String(format: "%.0f", observedPeakHR))")
-                        for (uuid, entry) in workoutHRDict.prefix(3) {
-                            print("💪 sample uuid=\(uuid.prefix(8)) avgHR=\(String(format: "%.0f", entry.avgHR)) peakHR=\(String(format: "%.0f", entry.peakHR))")
-                        }
-                                    for day in dailyTrimpDict.keys.sorted() {
-                                        print("💪 TRIMP[\(day)] score=\(String(format: "%.1f", dailyTrimpDict[day] ?? 0)) avgHR=\(String(format: "%.0f", dailyAvgHRDict[day] ?? 0))")
-                                    }
-                                    if dailyTrimpDict.isEmpty {
-                                        print("💪 TRIMP: no workout HR data found — check authorization or workout HR samples")
-                                    }
-                                    #endif
+                #if DEBUG
+                print("💪 workoutHR: queried \(resolution.queried) of \(hrRefs.count) workouts (scope \(plan.scope.label))")
+                print("💪 estimatedMaxHR=\(String(format: "%.0f", estimatedMaxHR))")
+                for day in dailyTrimpDict.keys.sorted() {
+                    print("💪 TRIMP[\(day)] score=\(String(format: "%.1f", dailyTrimpDict[day] ?? 0)) avgHR=\(String(format: "%.0f", dailyAvgHRDict[day] ?? 0))")
+                }
+                if dailyTrimpDict.isEmpty {
+                    print("💪 TRIMP: no workout HR data found — check authorization or workout HR samples")
+                }
+                #endif
 
                                     var points: [DailyHealthPoint] = []
         

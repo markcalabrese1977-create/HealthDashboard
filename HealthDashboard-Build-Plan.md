@@ -4,7 +4,7 @@ Live plan only. History: HealthDashboard-Build-Plan-Archive.md. Git facts: run s
 
 ## Now
 
-- **S3 device check** — S3 is merged into device-test: no +1 long-sleep promotion, sleep-efficiency score retired (measurement kept), illness carryover floor, SpO2 plain daily mean. Exit: install on device, confirm the verdict log decodes, a SpO2 daily value appears, and the "SpO2 last28" DEBUG block is pasted for the owner's below-0 count; no Sleep Efficiency driver or "Sleep quality ↓" flag appears.
+- **workout-hr-cache device check** — per-workout average HR is cached by workout UUID (settled workouts only, 3 days), so a narrow background fetch queries HR only for workouts that ended within the last 3 days; TRIMP is recomputed every fetch and is value-identical to the uncached arithmetic. Exit: install on device, confirm the "workoutHR: queried N of M workouts" line shows N small on a narrow3 run and equal to M on a full run, daily TRIMP values match the pre-install days, and background runs finish well under the watchdog time.
 
 ## Next
 
@@ -30,7 +30,6 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 | R1 live review | R2 | compare preR1RawTruth with live verdicts against owner labels | 2026-12-27 |
 | R2 start | R2 | R1 exit gate met | 2026-12-27 |
 | R2 start prerequisite | R2 | a deliberate engine-level fixture at each score cutoff and for the load term; mutation table (full suite) clean | 2026-12-27 |
-| R3 merge | R3 | device check on the install branch | 2026-12-13 |
 | R4 start | R4 | R2 exit gate met | 2027-01-15 |
 | Stack to main | all | device checks per branch, merge in order | 2026-12-13 |
 | evaluate() purity | R0b | stack merged to main | 2026-12-20 |
@@ -76,6 +75,11 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-46 [unassigned] Remove the dead "Sleep Efficiency" driver copy in ReadinessPresentation.swift (driverDisplays, plus the tests that feed it synthetic drivers): the engine no longer produces that driver (S3 B).
 - F-33 [unassigned] Trends card hides body-trend rows while the self-rating gate is up.
 - F-47 [unassigned] Review the hysteresis hold against morning ratings once 30 are collected.
+- F-48 [unassigned] SpO2 dipped 1.1 on 12/03, the day before a sick flag; watch for repeats.
+- F-49 [unassigned] SpO2 tile is labelled 'Sleep avg' but the value is a noon-to-noon mean including daytime readings; fix the label or the window, and show the delta vs baseline like the other tiles.
+- F-50 [unassigned] HRV (Sleep) duplicates the HRV tile and RHR (Apple) is reference-only: consider removing both.
+- F-51 [unassigned] Card copy: 'Recovery signals are aligned' and 'Some signals are mixed' appear in the same explanation when HRV is the only negative.
+- F-52 [R4] HRV driver reads 'within normal range' while scoring -1 (12/09: -8.4%).
 - F-42 [unassigned] Big temp spikes cluster on partial-mask nights (10 of 13); myAir data is not available to the app, so no automatic input.
 - F-43 [unassigned] Watch sleep exceeds mask-on time by 2+ h on 40% of nights. Owner confirmed 2026-12-07: this is real unmasked sleep, mostly weekends. No app input planned; R1 covers the wrist-temp side effect.
 - F-44 [unassigned] SpO2 daily value mixes daytime and overnight readings; consider sleep-window only.
@@ -83,6 +87,8 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 
 ## Decisions
 
+- 2026-12-09 S3 device check passed 2026-12-09: SpO2 28 of 28 days produced a value, 2 of 28 score below 0 (12/03, 12/08), verdict log decodes, verdict unchanged.
+- 2026-12-09 R3 merge gate closed: device check passed 12/09.
 - 2026-12-09 R3 device check passed 2026-12-09: SleepTarget 7.50, sleep 7.57 h scored 0, verdict log decodes, rating "ready" matched a green verdict.
 - 2026-12-09 Two background runs expired 12/08 (27.8 s and 21.2 s); workout-hr-cache merge is next after S3.
 - 2026-12-08 R1 device check passed 2026-12-08: the corroborated case was seen 12/07; on 12/08 wrist temp returned to baseline, raw green, preR1 green.
