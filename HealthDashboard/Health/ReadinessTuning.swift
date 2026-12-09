@@ -116,8 +116,6 @@ enum ReadinessTuning {
     static let sleepMinus1MaxShortHours = 1.5
     /// Short by ≤ this → −2; beyond → −3.
     static let sleepMinus2MaxShortHours = 2.5
-    /// +1 recovery-night promotion when asleep > need + margin.
-    static let sleepRecoveryNightMarginHours = 1.0
     /// sleepShort1 cluster flag when asleep ≤ need − gap.
     static let sleepShort1GapHours = 1.0
 }

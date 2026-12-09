@@ -401,7 +401,7 @@ struct ReadinessDriver: Codable, Equatable {
 /// schema. Older stored records won't have them — decodeIfPresent defaults to
 /// false so existing log entries decode cleanly without migration.
 /// Per-signal integer scores behind a day's verdict, as the engine computed them.
-/// Identity: hrv + rhr + sleep + sleepEff + temp + spo2 + rr + pain + sick + convergenceBonus == rawRecovery,
+/// Identity: hrv + rhr + sleep + (sleepEff only when effScored != false) + temp + spo2 + rr + pain + sick + convergenceBonus == rawRecovery,
 /// and rawRecovery + loadMod == rawTotal.
 struct SignalScores: Codable, Equatable {
     var hrv: Int
@@ -415,6 +415,9 @@ struct SignalScores: Codable, Equatable {
     var sick: Int
     var convergenceBonus: Int
     var loadMod: Int
+    /// S3: false once sleepEff stopped entering rawRecovery (sleepEff then holds the score the OLD rule would
+    /// have given, logged for review). nil = a record written before S3, where sleepEff was scored.
+    var effScored: Bool? = nil
 }
 
 struct DailyVerdictRecord: Codable, Equatable {
@@ -457,6 +460,11 @@ struct DailyVerdictRecord: Codable, Equatable {
     let tempCorroborated: Bool?
     let preR1RawTruth: ReadinessStatus?
 
+    // S3 D (additive, optional, forward-only): the illness carryover floor. nil = no sick record in the
+    // previous `tempSickCorroborationDays` days (or sick today); false = one existed but the day was already
+    // yellow or red; true = the floor changed the raw verdict from green to yellow. preR1RawTruth is never floored.
+    let illnessFloor: Bool?
+
     init(
         dateISO: String,
         rawTotal: Int,
@@ -474,7 +482,8 @@ struct DailyVerdictRecord: Codable, Equatable {
         rawRecoveryTruth: ReadinessStatus,
         signalScores: SignalScores? = nil,
         tempCorroborated: Bool? = nil,
-        preR1RawTruth: ReadinessStatus? = nil
+        preR1RawTruth: ReadinessStatus? = nil,
+        illnessFloor: Bool? = nil
     ) {
         self.dateISO = dateISO
         self.rawTotal = rawTotal
@@ -493,6 +502,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         self.signalScores = signalScores
         self.tempCorroborated = tempCorroborated
         self.preR1RawTruth = preR1RawTruth
+        self.illnessFloor = illnessFloor
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -501,6 +511,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         case rawRecoveryTruth
         case signalScores
         case tempCorroborated, preR1RawTruth
+        case illnessFloor
     }
 
     init(from decoder: Decoder) throws {
@@ -525,6 +536,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         signalScores = try c.decodeIfPresent(SignalScores.self, forKey: .signalScores)   // nil for older records
         tempCorroborated = try c.decodeIfPresent(Bool.self, forKey: .tempCorroborated)
         preR1RawTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .preR1RawTruth)
+        illnessFloor = try c.decodeIfPresent(Bool.self, forKey: .illnessFloor)
     }
 }
 
@@ -565,6 +577,11 @@ enum ReadinessHoldCopy {
 
 // R1: the one sentence appended to actionMessage when an uncorroborated temp rise is at or above
 // `ReadinessTuning.tempWatchMagnitudeC` (the same condition that blocks push).
+// S3 D: the one sentence appended to actionMessage on a day the illness carryover floor held the verdict at yellow.
+enum IllnessFloorCopy {
+    static let sentence = "Held at yellow: you logged sick in the last few days."
+}
+
 enum TempWatchCopy {
     static let sentence = "Wrist temp is up with nothing corroborating it. Watching, not scoring."
 }
@@ -1368,7 +1385,7 @@ enum SharedStore {
         let recovStr  = e.rawRecovery.map { String($0) } ?? "nil"
         let scoresStr: String
         if let sc = e.signalScores {
-            scoresStr = "scores hrv=\(sc.hrv) rhr=\(sc.rhr) sleep=\(sc.sleep) eff=\(sc.sleepEff) temp=\(sc.temp) spo2=\(sc.spo2) rr=\(sc.rr) pain=\(sc.pain) sick=\(sc.sick) conv=\(sc.convergenceBonus) load=\(sc.loadMod)"
+            scoresStr = "scores hrv=\(sc.hrv) rhr=\(sc.rhr) sleep=\(sc.sleep) \(sc.effScored == false ? "effOldRule" : "eff")=\(sc.sleepEff) temp=\(sc.temp) spo2=\(sc.spo2) rr=\(sc.rr) pain=\(sc.pain) sick=\(sc.sick) conv=\(sc.convergenceBonus) load=\(sc.loadMod)"
         } else {
             scoresStr = "scores n/a"
         }
@@ -1376,7 +1393,7 @@ enum SharedStore {
         var r1: [String] = []
         if let c = e.tempCorroborated { r1.append("temp corr=\(c)") }
         if let p = e.preR1RawTruth { r1.append("preR1=\(p.rawValue)") }
-        let r1Str = r1.isEmpty ? "" : " | " + r1.joined(separator: " ")
+        let r1Str = (r1.isEmpty ? "" : " | " + r1.joined(separator: " ")) + (e.illnessFloor == true ? " | floor" : "")
         return "  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)] | \(scoresStr)\(r1Str)"
     }
 
@@ -1412,7 +1429,7 @@ enum SharedStore {
     static func dumpSubThresholdYellows() -> SubThresholdYellowSummary {
         let entries = loadVerdictLog()
         func flagCount(_ e: DailyVerdictRecord) -> Int {
-            [e.hrvConcern, e.rhrUp4, e.sleepShort1, e.tempUp03 && (e.tempCorroborated ?? true), e.rrUp10, e.sleepEffLow, e.sick]
+            [e.hrvConcern, e.rhrUp4, e.sleepShort1, e.tempUp03 && (e.tempCorroborated ?? true), e.rrUp10, e.sick]   // S3: sleepEffLow is not counted
                 .filter { $0 }.count
         }
 

@@ -4,7 +4,7 @@ Live plan only. History: HealthDashboard-Build-Plan-Archive.md. Git facts: run s
 
 ## Now
 
-- **R3 device check** — the sleep target is the fixed stated need of 7.5 h (permanent design), not a rolling median. Sleep duration scores 0 at up to 0.5 h short, -1 to 1.5 h, -2 to 2.5 h, -3 beyond; the tile, the driver row and the sleepShort1 flag all read the same 7.5 h. Exit: install on device, confirm the sleep tile delta and the Sleep driver row show the same "N h under target" figure on a short night, no "vs avg" wording remains, and the verdict log still decodes.
+- **S3 device check** — S3 is merged into device-test: no +1 long-sleep promotion, sleep-efficiency score retired (measurement kept), illness carryover floor, SpO2 plain daily mean. Exit: install on device, confirm the verdict log decodes, a SpO2 daily value appears, and the "SpO2 last28" DEBUG block is pasted for the owner's below-0 count; no Sleep Efficiency driver or "Sleep quality ↓" flag appears.
 
 ## Next
 
@@ -36,6 +36,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 | evaluate() purity | R0b | stack merged to main | 2026-12-20 |
 | L1 merge | L1 | one strap-paired capture verified, else park | 2026-12-20 |
 | L4 | L4 | iOS 27.3 SDK installed | 2027-01-15 |
+| S3 live review | — | compare signalScores.sleepEff (old rule) with verdicts and morning ratings; review illnessFloor days against owner labels | 2027-01-17 |
 | Shadow verdict | — | Decisions entry: adopt or remove | 2027-01-15 |
 | Self-report review | — | 30 rated mornings; decide whether the rating becomes a corroborator | 2027-01-17 |
 
@@ -47,7 +48,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-04 [unassigned] Workout avgHR is the unweighted mean of HR samples (dense stretches dominate); changing it means bumping WorkoutHRCache.version.
 - F-05 [R1] wristTempDeltaC stores absolute °C; fix the comment only, never rename (Codable key).
 - F-06 [unassigned] Efficiency 0.08 h gap guard rejects clean Watch nights; should it be source-gated?
-- F-07 [unassigned] driverReason "Above your target" (#12) fires at median + 0.5, not above target; likely true once R3 lands, re-check then.
+- F-07 [unassigned] driverReason "Above your target" (#12) fires at median + 0.5, not above target; moot: S3 removed the promotion and this reason.
 - F-08 [unassigned] Medium widget "Yellow · Held" pill fit is Inferred, not seen on device.
 - F-09 [unassigned] Watch payload not refreshed on a manual sick/pain edit (low).
 - F-10 [unassigned] Training Load: a workout with no HR samples renders as a rest day (low).
@@ -68,18 +69,29 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 - F-25 [unassigned] Delete merged branches (HD origin/readiness-gate-hold-messaging; EP fix/planmemory-inprogress, origin/feat/coach-first-mvp).
 - F-26 [unassigned] EP feat/in-app-guide to main, after the known-failures check.
 - F-27 [R1] A DEBUG replay (`SharedStore.dumpR1Replay()`, once per launch) prints, per stored day, what R1 variants A (as written), B (+ sick within 3 days) and C (B + yellow floor) would have changed; read it before deciding the open R1 questions.
-- F-28 [unassigned] Illness carryover floor, or a third manual state ('under the weather'): 12/05 was green with recovery 0 while the owner was unwell; no measured signal showed it. Decide after the R1 live review.
 - F-29 [unassigned] 14-day feel-vs-dashboard strip (self-report vs displayed verdict per day).
 - F-30 [unassigned] Disagreement scoreboard: counts with n, outcome bias labelled (a rating made before the verdict is not independent of how the day went).
 - F-31 [unassigned] Rate the morning question from the Watch.
 - F-32 [unassigned] The self-report store (health.selfReport.v1) has no backup and no export.
+- F-46 [unassigned] Remove the dead "Sleep Efficiency" driver copy in ReadinessPresentation.swift (driverDisplays, plus the tests that feed it synthetic drivers): the engine no longer produces that driver (S3 B).
 - F-33 [unassigned] Trends card hides body-trend rows while the self-rating gate is up.
 - F-47 [unassigned] Review the hysteresis hold against morning ratings once 30 are collected.
+- F-42 [unassigned] Big temp spikes cluster on partial-mask nights (10 of 13); myAir data is not available to the app, so no automatic input.
+- F-43 [unassigned] Watch sleep exceeds mask-on time by 2+ h on 40% of nights. Owner confirmed 2026-12-07: this is real unmasked sleep, mostly weekends. No app input planned; R1 covers the wrist-temp side effect.
+- F-44 [unassigned] SpO2 daily value mixes daytime and overnight readings; consider sleep-window only.
+- F-45 [unassigned] SpO2 drop may corroborate temp (13 low-SpO2 nights showed RHR +1.7, HRV -5%); review after 60 days of ingested data.
 
 ## Decisions
 
+- 2026-12-09 R3 device check passed 2026-12-09: SleepTarget 7.50, sleep 7.57 h scored 0, verdict log decodes, rating "ready" matched a green verdict.
+- 2026-12-09 Two background runs expired 12/08 (27.8 s and 21.2 s); workout-hr-cache merge is next after S3.
 - 2026-12-08 R1 device check passed 2026-12-08: the corroborated case was seen 12/07; on 12/08 wrist temp returned to baseline, raw green, preR1 green.
 - 2026-12-08 First rating/verdict disagreement 12/08: owner rated ready, raw verdict green, display held at yellow by the one-day hold.
+- 2026-12-07 +1 long-sleep promotion removed: over 8.5 h is a weekend habit (70% Fri/Sat) with HRV +1.2%. Sleep duration now scores 0 or negative only; the short bands are unchanged. No parity golden changed.
+- 2026-12-07 SpO2 was nil because zero-duration samples got zero weight; fixed with a plain daily mean. Source is iPhone. DIAG on device: 516 samples, all 0.0 s, 14-24 per day, 28 days with samples, 0 produced a value. Scoring bands unchanged; noon-to-noon bucketing kept (F-44).
+- 2026-12-07 Illness carryover floor added with S3-B: retiring the efficiency score would have turned 2026-12-06 green, a day the owner labelled yellow. A sick record on any of the previous 3 days (today not sick) floors the raw verdict at green to yellow only, through the shared verdictFor (rawTruth and rawRecoveryTruth agree; preR1RawTruth is not floored). Logged as illnessFloor; the card adds one sentence. Closes F-28.
+- 2026-12-07 Sleep-efficiency score retired, measurement kept: no relation to HRV, resting HR or wrist temp over 325 nights, consistent with the 8/26 composite result. sleepEff no longer enters recoveryScore, confidence, clusterCount, convergence or push permission; the "Sleep Efficiency" driver and "Sleep quality ↓" flag are gone and the tile is neutral. signalScores.sleepEff logs the old-rule score with effScored = false; sleepEffLow stays a logged raw flag. Golden changed: green_missing_signals only.
+- 2026-12-07 AHI and mask leak will not be integrated: no relation to any scored signal.
 - 2026-12-07 Session side of the self-report comes from Apple Effort plus EP mechanical load; manual session rating removed at owner's direction.
 - 2026-12-07 R0 device check passed 2026-12-07: two consecutive log days with signalScores, sums verified.
 - 2026-12-07 R3 integrated on r3-integration; install held until after the 2026-12-08 R1 morning reading.

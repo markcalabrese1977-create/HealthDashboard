@@ -1016,6 +1016,7 @@ DashboardCard(
         QueryTiming.dump()
         RefreshDurationLog.dumpRefreshDurations()
         SharedStore.dumpSubThresholdYellows()
+        SpO2Last28.dump(history)   // S3 C diagnostic: what the SpO2 bands say about the last 28 days
         if !R1Replay.hasRun {   // once per launch, after the first applied refresh
             R1Replay.hasRun = true
             SharedStore.dumpR1Replay()

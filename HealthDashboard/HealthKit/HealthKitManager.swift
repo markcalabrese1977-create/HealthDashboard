@@ -312,7 +312,8 @@ final class HealthKitManager {
             identifier: .oxygenSaturation,
             unit: HKUnit.percent(),
             start: start,
-            end: end
+            end: end,
+            mode: .plainMean   // S3 C: samples are instantaneous (0.0 s); duration weighting gave them no weight
         )
 
         // Sums
@@ -859,7 +860,8 @@ final class HealthKitManager {
         identifier: HKQuantityTypeIdentifier,
         unit: HKUnit,
         start: Date,
-        end: Date
+        end: Date,
+        mode: SleepWindowDailyAverage.Mode = .durationWeighted
     ) async throws -> [String: Double] {
         guard let type = HKObjectType.quantityType(forIdentifier: identifier) else { return [:] }
 
@@ -891,69 +893,18 @@ final class HealthKitManager {
                 }
                 #endif
 
-                func sleepWindowStart(for date: Date) -> Date {
-                    let sod = cal.startOfDay(for: date)
-                    let noon = cal.date(byAdding: .hour, value: 12, to: sod)!
-                    return (date < noon) ? cal.date(byAdding: .day, value: -1, to: noon)! : noon
-                }
-
-                func sleepLabelISO(for windowStart: Date) -> String {
-                    let labelDate = cal.date(byAdding: .day, value: 1, to: windowStart)!
-                    return Self.isoDayString(labelDate)
-                }
-
-                // Weighted avg by sample duration
-                var sumByDay: [String: Double] = [:]
-                var weightByDay: [String: Double] = [:]
-
-                for s in qs {
-                    // AFTER
-                    var curStart = max(s.startDate, widenedStart)
-                    let sampleEnd = min(s.endDate, end)
-
-                    while curStart < sampleEnd {
-                        let windowStart = sleepWindowStart(for: curStart)
-                        let nextBoundary = cal.date(byAdding: .day, value: 1, to: windowStart)! // next noon
-                        let curEnd = min(sampleEnd, nextBoundary)
-
-                        let key = sleepLabelISO(for: windowStart)
-                        let val = s.quantity.doubleValue(for: unit)
-                        let w = curEnd.timeIntervalSince(curStart)
-
-                        sumByDay[key, default: 0] += val * w
-                        weightByDay[key, default: 0] += w
-
-                        curStart = curEnd
-                    }
-                }
-
-                var out: [String: Double] = [:]
-                for (day, w) in weightByDay where w > 0 {
-                    out[day] = (sumByDay[day] ?? 0) / w
-                }
+                // S3 C: the averaging step is pure (SleepWindowDailyAverage). Interval metrics stay
+                // duration-weighted; instantaneous ones (oxygenSaturation) use a plain mean.
+                let out = SleepWindowDailyAverage.dailyAverages(
+                    qs.map { WindowSample(start: $0.startDate, end: $0.endDate, value: $0.quantity.doubleValue(for: unit)) },
+                    widenedStart: widenedStart, end: end, mode: mode, calendar: cal)
 
                 #if DEBUG
-                // S3 C diagnostic (read-only, removed with the fix): why is spo2Pct nil? Prints start, end and
-                // duration of the first 5 oxygenSaturation samples, the sample count per noon-to-noon day, and
-                // how many days survive the duration-weighted average.
                 if identifier == .oxygenSaturation {
-                    print("🫁 SpO2 DIAG: fetched \(qs.count) samples, window \(widenedStart) → \(end)")
-                    for s in qs.prefix(5) {
-                        let dur = s.endDate.timeIntervalSince(s.startDate)
-                        let v = s.quantity.doubleValue(for: unit)
-                        print("🫁 SpO2 DIAG sample start=\(s.startDate) end=\(s.endDate) duration=\(String(format: "%.1f", dur))s value=\(String(format: "%.3f", v)) source=\(s.sourceRevision.source.name)")
-                    }
-                    var countByDay: [String: Int] = [:]
-                    var zeroDurationByDay: [String: Int] = [:]
-                    for s in qs {
-                        let key = sleepLabelISO(for: sleepWindowStart(for: s.startDate))
-                        countByDay[key, default: 0] += 1
-                        if s.endDate <= s.startDate { zeroDurationByDay[key, default: 0] += 1 }
-                    }
-                    for day in countByDay.keys.sorted() {
-                        print("🫁 SpO2 DIAG day \(day): samples=\(countByDay[day] ?? 0) zeroDuration=\(zeroDurationByDay[day] ?? 0) averaged=\(out[day] != nil)")
-                    }
-                    print("🫁 SpO2 DIAG: \(countByDay.count) days with samples, \(out.count) days produced a value")
+                    let daysWithSamples = Set(qs.map {
+                        SleepWindowAveraging.labelISO(for: SleepWindowAveraging.windowStart(for: $0.startDate, calendar: cal), calendar: cal)
+                    }).count
+                    print("🫁 SpO2: \(daysWithSamples) days with samples, \(out.count) produced a value")
                 }
                 #endif
 

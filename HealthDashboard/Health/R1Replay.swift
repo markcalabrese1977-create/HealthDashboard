@@ -80,7 +80,7 @@ enum R1Replay {
     }
 
     static func clusterCount(_ i: Inputs) -> Int {
-        [i.hrvConcern, i.rhrUp3, i.sleepShort1, i.tempUp03, i.rrUp10, i.sleepEffLow, i.sick]
+        [i.hrvConcern, i.rhrUp3, i.sleepShort1, i.tempUp03, i.rrUp10, i.sick]   // S3: sleepEffLow is logged, not counted
             .filter { $0 }.count
     }
 
@@ -118,7 +118,7 @@ enum R1Replay {
 
     static func pushAllowed(_ i: Inputs, verdict: ReadinessStatus, ignoringTemp: Bool) -> Bool {
         verdict == .green
-            && !i.hrvDown10 && !i.rhrUp3 && (ignoringTemp || !i.tempUp03) && !i.rrUp10 && !i.sleepEffLow
+            && !i.hrvDown10 && !i.rhrUp3 && (ignoringTemp || !i.tempUp03) && !i.rrUp10
             && i.pain <= ReadinessTuning.pushMaxPain && !i.sick && i.loadMod >= ReadinessTuning.pushMinLoadMod
     }
 

@@ -84,7 +84,7 @@ enum HealthMetric: String, Identifiable {
         case .sleepEff:
             return "Sleep Quality is a 0–100 composite of sleep architecture (deep/REM/core vs your baseline), duration against a dynamic need, efficiency (latency + wake-after-onset), fragmentation (discrete awakenings), and schedule consistency. Each night is scored against an expanding baseline of your prior nights; the 28-day chart is the composite over time."
         case .sleepEfficiency:
-            return "Sleep efficiency measures how much of your time in bed was actually spent asleep (asleep ÷ in-bed, minimum 5-minute gap required). A lower value than your 28-day norm flags fragmented nights or trouble falling asleep. It is a supporting recovery signal — noisy on its own, meaningful in combination with HRV and RHR trends."
+            return "Sleep efficiency measures how much of your time in bed was actually spent asleep (asleep ÷ in-bed, minimum 5-minute gap required). A lower value than your 28-day norm can point to a restless night or trouble falling asleep. It is shown for information: over 325 nights it showed no relation to next-day HRV, resting heart rate or wrist temperature, so it does not change your readiness score."
         case .spo2:
             return "Blood oxygen saturation measures how well your lungs are oxygenating your blood during sleep. Values consistently below your personal baseline may indicate breathing disruptions during sleep."
         case .trainingLoad:

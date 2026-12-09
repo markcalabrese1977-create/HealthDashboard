@@ -76,7 +76,7 @@ final class MetricPresentationTests: XCTestCase {
         XCTAssertEqual(d.valueText, "87%")
         XCTAssertEqual(d.deltaLine, "\(m)9 pp vs 28d norm")
         XCTAssertEqual(d.baselineText, "96%")
-        XCTAssertEqual(d.tone, .unfavorable, "-9 pp < -4 pp: the engine scored Eff=-1")
+        XCTAssertEqual(d.tone, .neutral, "S3: the efficiency score is retired, so the tile never judges (was .unfavorable at -9 pp)")
         let none = MetricPresentation.sleepEfficiency(result: ReadinessResult.empty)
         XCTAssertEqual(none.valueText, "—")
         XCTAssertNil(none.deltaText)

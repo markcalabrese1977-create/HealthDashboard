@@ -85,9 +85,10 @@ final class CanPushWithoutLoadTests: XCTestCase {
         return (r, (rec?.rawTotal ?? 0) - (rec?.rawRecovery ?? 0), recovery)
     }
 
-    // The recovery of the real 10-24 shape: HRV +10% (+1), RHR -3 bpm (+1), sleep above baseline (+1).
+    // Recovery +3: HRV +23% (+2), RHR -3 bpm (+1), sleep 9.0 h scores 0 (S3 removed the +1 long-sleep promotion;
+    // the 10-24 shape had HRV +10% (+1) and relied on it, so HRV is raised to keep the asserted recovery of 3).
     private var recoveryPlus3: Today {
-        var t = Today(); t.hrv = 33; t.rhr = 62; t.sleep = 9.0; t.inBed = 9.7; return t
+        var t = Today(); t.hrv = 37; t.rhr = 62; t.sleep = 9.0; t.inBed = 9.7; return t
     }
 
     private func assertPush(_ r: ReadinessResult, _ full: Bool, _ stripped: Bool,
@@ -181,11 +182,12 @@ final class CanPushWithoutLoadTests: XCTestCase {
         assertPush(o.result, false, false, "rhrUp3")
     }
 
-    func testFlagBlocked_sleepEffLow_falseFalse() {
+    /// S3: the efficiency drop is logged as a raw flag but no longer blocks push.
+    func testSleepEffLow_noLongerBlocksPush_trueTrue() {
         var t = Today(); t.inBed = 9.9                     // efficiency 0.808 vs baseline 0.9195
         let o = run(t)
         XCTAssertEqual(o.result.truth, .green)
-        assertPush(o.result, false, false, "sleepEffLow")
+        assertPush(o.result, true, true, "sleepEffLow (S3)")
     }
 
     /// A gate hold (raw green, display held yellow) is not a load effect: both are false.

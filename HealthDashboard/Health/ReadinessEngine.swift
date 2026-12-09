@@ -154,7 +154,7 @@ enum ReadinessEngine {
         var hrvScore = 0
         var rhrScore = 0
         var sleepScore = 0
-        var sleepEffScore = 0
+        var sleepEffOldRule = 0   // S3: what the retired efficiency score would have been; logged, never summed
         var tempScore = 0
         var spo2Score = 0
         var rrScore = 0
@@ -209,7 +209,7 @@ enum ReadinessEngine {
 
         // TIER 1: High confidence — best-validated signal in the engine
         // PSG-calibrated; duration reliable even when staging is uncertain
-        // Positive scoring active: >0.5h above baseline earns +1
+        // Duration scores 0 or negative only (S3 removed the +1 promotion).
         // Sleep duration score (asleep hours vs target)
         if let cur = today?.sleepHours {
             let short = sleepTarget - cur
@@ -218,19 +218,16 @@ enum ReadinessEngine {
             else if short <= ReadinessTuning.sleepMinus2MaxShortHours { sleepScore = -2 }
             else { sleepScore = -3 }
 
-            // Tier 1 promotion: meaningfully above-average recovery night.
-            if cur > sleepTarget + ReadinessTuning.sleepRecoveryNightMarginHours {
-                sleepScore = 1
-            }
+            // S3: no promotion for long sleep. Over 8.5 h is a weekend habit (70% Fri/Sat) with HRV +1.2%.
 
             if sleepScore < 0 { flags.append("Sleep ↓") }
         }
 
-        // TIER 3: Lower confidence — Apple algorithm produces implausible values
-        // (e.g. 98% efficiency over 10h). Demoted to -1 max, no positive scoring.
-        // Retained as cluster flag input only.
-        // Sleep efficiency score (quality proxy)
-        // Goal: catch fragmented nights even when duration looks ok.
+        // S3: the efficiency SCORE is retired (no relation to HRV, RHR or wrist temp over 325 nights; the
+        // 8/26 composite result agrees). The measurement stays (effCur/effBase/effDelta, tile, detail).
+        // `sleepEffOldRule` is the score the old rule would have given. It is logged in signalScores.sleepEff
+        // with effScored = false so the change can be reviewed later (gate: S3 live review). It does not
+        // enter recoveryScore, flags, drivers, confidence, clusters or push permission.
         if let effCur = ReadinessEngine.efficiency(asleep: today?.sleepHours, inBed: today?.sleepInBedHours),
            let base = effBase {
             let d = effCur - base
@@ -238,13 +235,7 @@ enum ReadinessEngine {
             // Example baseline 0.92 -> 0.84 is meaningful.
             // Sleep efficiency is useful, but it is noisy.
             // Treat it as a supporting signal unless the drop is clearly large.
-            if d >= ReadinessTuning.effScorePenaltyDrop {
-                sleepEffScore = 0
-            } else {
-                sleepEffScore = -1
-            }
-
-            if sleepEffScore < 0 { flags.append("Sleep quality ↓") }
+            sleepEffOldRule = d >= ReadinessTuning.effScorePenaltyDrop ? 0 : -1
         }
 
         // Cluster flags the temp corroboration reads. Hoisted from the cluster block below, unchanged:
@@ -329,7 +320,7 @@ enum ReadinessEngine {
         // hrvScore is already clamped to -1 at its computation site (line 144), so no
         // secondary buffer is needed here — the clamp is the effective floor.
         var recoveryScore =
-            hrvScore + rhrScore + sleepScore + sleepEffScore + tempScore + spo2Score + rrScore
+            hrvScore + rhrScore + sleepScore + tempScore + spo2Score + rrScore
             + painScore + sickScore
 
         let nonTempRecovery = recoveryScore - tempScore   // for the pre-R1 counterfactual below
@@ -420,8 +411,8 @@ enum ReadinessEngine {
             guard let effCur = ReadinessEngine.efficiency(asleep: today?.sleepHours, inBed: today?.sleepInBedHours),
                   let base = effBase else { return false }
 
-            // Sleep efficiency is noisy. Only treat it as a cluster/push-blocking signal
-            // when the drop is clearly large.
+            // S3: raw flag only, logged in DailyVerdictRecord. It no longer counts toward clusterCount, the
+            // convergence bonus, forced verdicts or push permission.
             return (effCur - base) <= ReadinessTuning.sleepEffLowDrop
         }()
 
@@ -435,7 +426,6 @@ enum ReadinessEngine {
             sleepShort1,
             tempUp03,
             rrUp10,
-            sleepEffLow,
             sickFlag
         ].filter { $0 }.count
 
@@ -463,7 +453,8 @@ enum ReadinessEngine {
         // Shared verdict logic: thresholds, cluster count, and force rules are identical
         // whether load is included or excluded. Called twice — once with total (full verdict)
         // and once with recoveryScore alone (load-stripped verdict for gate-origin detection).
-        func verdictFor(_ score: Int, clusters: Int, forceRed: Bool, forceYellow: Bool) -> ReadinessStatus {
+        // S3 D: `floorYellow` is the illness carryover floor: green becomes yellow, nothing else changes.
+        func verdictFor(_ score: Int, clusters: Int, forceRed: Bool, forceYellow: Bool, floorYellow: Bool = false) -> ReadinessStatus {
             var v: ReadinessStatus
             if score <= redTotalCutoff {
                 v = .red
@@ -474,13 +465,20 @@ enum ReadinessEngine {
             }
             if forceRed { v = .red }
             else if forceYellow, v != .red { v = .yellow }
+            if floorYellow, v == .green { v = .yellow }
             return v
         }
 
-        var truth = verdictFor(total, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow)
+        // S3 D: illness carryover. Sick logged on any of the previous tempSickCorroborationDays days and not
+        // sick today floors the raw verdict at yellow (never raises yellow to red). Applied to rawTruth and
+        // rawRecoveryTruth through this one verdictFor; preR1RawTruth below is deliberately not floored.
+        let illnessCarryover = !manual.isSick && sickInLog(before: today?.dayISO)
+        let truthWithoutFloor = verdictFor(total, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow)
+        var truth = verdictFor(total, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow, floorYellow: illnessCarryover)
+        let illnessFloor: Bool? = illnessCarryover ? (truthWithoutFloor == .green && truth == .yellow) : nil
         // Load-stripped verdict: same rules, loadMod excluded. Stored in the log so the
         // hysteresis gate can distinguish a load-origin yellow from a recovery-driven one.
-        let rawRecoveryTruth = verdictFor(recoveryScore, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow)
+        let rawRecoveryTruth = verdictFor(recoveryScore, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow, floorYellow: illnessCarryover)
 
         // R1 counterfactual: the raw verdict the pre-R1 rule would have given (raw temp score, raw tempUp03
         // counted everywhere), through the SAME verdictFor. Logged as preR1RawTruth so the live verdicts can
@@ -529,12 +527,13 @@ enum ReadinessEngine {
                 sick: sickFlag,
                 rawRecoveryTruth: rawRecoveryTruth,
                 signalScores: SignalScores(
-                    hrv: hrvScore, rhr: rhrScore, sleep: sleepScore, sleepEff: sleepEffScore,
+                    hrv: hrvScore, rhr: rhrScore, sleep: sleepScore, sleepEff: sleepEffOldRule,
                     temp: tempScore, spo2: spo2Score, rr: rrScore, pain: painScore, sick: sickScore,
-                    convergenceBonus: convergenceBonus, loadMod: loadMod
+                    convergenceBonus: convergenceBonus, loadMod: loadMod, effScored: false
                 ),
                 tempCorroborated: tempCorroborated,
-                preR1RawTruth: preR1RawTruth
+                preR1RawTruth: preR1RawTruth,
+                illnessFloor: illnessFloor
             )
         )
 
@@ -596,7 +595,6 @@ enum ReadinessEngine {
             && !rhrUp3
             && !(tempUp03 || (tempWatch && (tempDeltaNow ?? 0) >= ReadinessTuning.tempWatchMagnitudeC))
             && !rrUp10
-            && !sleepEffLow
             && pain <= ReadinessTuning.pushMaxPain
             && !manual.isSick
             && loadMod >= ReadinessTuning.pushMinLoadMod
@@ -613,7 +611,6 @@ enum ReadinessEngine {
             && !rhrUp3
             && !(tempUp03 || (tempWatch && (tempDeltaNow ?? 0) >= ReadinessTuning.tempWatchMagnitudeC))
             && !rrUp10
-            && !sleepEffLow
             && pain <= ReadinessTuning.pushMaxPain
             && !manual.isSick
 
@@ -652,7 +649,9 @@ enum ReadinessEngine {
         // R1: an uncorroborated rise at or above the watch magnitude (the same condition that blocks push)
         // gets one extra sentence, authored here so the card and the Watch inherit it.
         let tempWatchVisible = tempWatch && (tempDeltaNow ?? 0) >= ReadinessTuning.tempWatchMagnitudeC
-        let actionMessage = tempWatchVisible ? actionMessageBase + " " + TempWatchCopy.sentence : actionMessageBase
+        var actionMessage = tempWatchVisible ? actionMessageBase + " " + TempWatchCopy.sentence : actionMessageBase
+        // S3 D: the floor needs a reason on the card and the Watch.
+        if illnessFloor == true { actionMessage += " " + IllnessFloorCopy.sentence }
 
         // Keep flags short and useful
         let uniqueFlags = Array(Dictionary(grouping: flags, by: { $0 }).keys).prefix(ReadinessTuning.maxFlags)
@@ -708,7 +707,7 @@ enum ReadinessEngine {
         print("  Today:   HRV=\(fmt(hrvCur)) RHR=\(fmt(rhrCur)) Sleep=\(fmt(sleepCur)) InBed=\(fmt(inBedCur)) Eff=\(fmt(effCur)) RR=\(fmt(rrCur)) Temp=\(fmt(tempCur)) SpO2=\(fmt(spo2Cur))")
         print("  Base:    HRV=\(fmt(hrvBase)) RHR=\(fmt(rhrBase)) SleepBase=\(fmt(sleepBase)) SleepTarget=\(String(format: "%.2f", sleepTarget)) EffBase=\(fmt(effBase)) RRBase=\(fmt(rrBase)) TempBase=\(fmt(tempBase)) SpO2=\(fmt(spo2Base))")
         print("  Δ:       HRV=\(fmtPct(hrvDeltaPct)) RHR=\(fmt(rhrDeltaAbs)) Sleep=\(fmt(sleepDeltaAbs)) Eff=\(fmt(effDeltaAbs)) RR=\(fmt(rrDeltaAbs)) Temp=\(fmt(tempDeltaAbs)) SpO2=\(fmt(spo2DeltaAbs))")
-        print("  Scores:  HRV=\(hrvScore) RHR=\(rhrScore) Sleep=\(sleepScore) Eff=\(sleepEffScore) RR=\(rrScore) Temp=\(tempScore) SpO2=\(spo2Score) pain=\(painScore) sick=\(sickScore) recovery=\(recoveryScore) load=\(loadMod) total=\(total)")
+        print("  Scores:  HRV=\(hrvScore) RHR=\(rhrScore) Sleep=\(sleepScore) EffOldRule=\(sleepEffOldRule) RR=\(rrScore) Temp=\(tempScore) SpO2=\(spo2Score) pain=\(painScore) sick=\(sickScore) recovery=\(recoveryScore) load=\(loadMod) total=\(total)")
         print("  Cluster: hrvDown10=\(hrvDown10) hrvTrend=\(hrvDownTrend) hrvConcern=\(hrvConcern) rhrUp3=\(rhrUp3) sleepShort1=\(sleepShort1) sleepEffLow=\(sleepEffLow) rrUp10=\(rrUp10) tempUp03=\(tempUp03) sick=\(sickFlag) count=\(clusterCount) forceY=\(forceYellow) forceR=\(forceRed)")
         print("  Convergence: bonus=\(convergenceBonus) clusterCount=\(clusterCount)")
         print("  Output:  truth=\(truth.title) rawRecoveryTruth=\(rawRecoveryTruth.title) action=\(action.title) canPush=\(canPushKeyLift)")
@@ -748,7 +747,6 @@ enum ReadinessEngine {
             hrvScore < 0 &&
             rhrScore >= 0 &&
             sleepScore >= 0 &&
-            sleepEffScore >= 0 &&
             rrScore >= 0 &&
             tempScore >= 0
         )
@@ -757,7 +755,6 @@ enum ReadinessEngine {
             hrvScore < 0,
             rhrScore < 0,
             sleepScore < 0,
-            sleepEffScore < 0,
             rrScore < 0,
             tempScore < 0,
             spo2Score < 0,
@@ -796,8 +793,6 @@ enum ReadinessEngine {
             case ("RHR", true):               return "Elevated vs baseline — may reflect fatigue, illness, or strain."
             case ("RHR", false):              return "Below baseline — a positive recovery signal."
             case ("Sleep", true):             return "Short vs target — recovery and performance both take a hit."
-            case ("Sleep", false):            return "Above your target — a strong recovery night."
-            case ("Sleep Efficiency", true):  return "Fragmented sleep — even with adequate duration."
             case ("Respiratory Rate", true):  return "Elevated overnight — frequently precedes other symptoms."
             case ("Wrist Temp", true):        return "Above baseline — worth watching for illness or inflammation."
             case ("SpO2", true):              return "Lower than usual overnight — can be noisy, watch for repeat patterns."
@@ -833,11 +828,7 @@ enum ReadinessEngine {
         addDriver("HRV", hrvScore, consecutiveFlag: \.hrvDown10)
         addDriver("RHR", rhrScore, consecutiveFlag: \.rhrUp4)
         addDriver("Sleep", sleepScore, consecutiveFlag: \.sleepShort1)
-        // Label is "Sleep Efficiency" (not "Sleep Quality") so the readiness driver row
-        // doesn't collide with the SleepQualityEngine composite tile, which is titled
-        // "Sleep Quality" and can validly show the opposite verdict (they're different
-        // metrics: engine efficiency vs multi-axis composite). Still fires off sleepEffScore.
-        addDriver("Sleep Efficiency", sleepEffScore, consecutiveFlag: \.sleepEffLow)
+        // S3: no "Sleep Efficiency" driver row; the score is retired (see sleepEffOldRule).
         addDriver("Respiratory Rate", rrScore, consecutiveFlag: \.rrUp10)
         addDriver("Wrist Temp", tempScore, consecutiveFlag: \.tempUp03)
         addDriver("SpO2", spo2Score)

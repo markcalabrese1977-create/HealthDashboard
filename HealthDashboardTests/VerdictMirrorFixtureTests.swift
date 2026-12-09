@@ -8,7 +8,7 @@ import XCTest
 //
 // Baseline is ReadinessParityTests' 27 neutral days (rhr 65, hrv 30, sleep 8 / inBed 8.7, rr 15,
 // temp 36.5). Triggers used: hrvDown10 = hrv 26; rhrUp3 = rhr 68; tempUp03 = temp 36.9;
-// rrUp10 = rr 17.2 (2-day avg); sleepEffLow = sleep 8 with inBed 9.9; sleepShort1 = sleep <= 6.5 (R3: need 7.5 - 1.0).
+// rrUp10 = rr 17.2 (2-day avg); sleepEffLow = sleep 8 with inBed 9.9 (logged, not counted since S3); sleepShort1 = sleep <= 6.5 (R3: need 7.5 - 1.0).
 final class VerdictMirrorFixtureTests: XCTestCase {
 
     private typealias P = ReadinessParityTests
@@ -81,23 +81,23 @@ final class VerdictMirrorFixtureTests: XCTestCase {
         XCTAssertEqual(R1Replay.verdict(r.inp), r.truth)
     }
 
-    // 5a. sleepEffLow is the deciding cluster, 2 -> 3: red only because of it.
-    func testSleepEffLowTakesTwoClustersToThreeAndRed() throws {
+    // 5a. S3: sleepEffLow is logged but not counted: rhr + temp are two clusters, so yellow, not red.
+    func testSleepEffLowIsNotTheThirdCluster() throws {
         let r = try run(P.point(day: 28, rhr: 68, inBed: 9.9, temp: 36.9))
         XCTAssertTrue(r.inp.sleepEffLow)
-        XCTAssertEqual(R1Replay.clusterCount(r.inp), 3)
+        XCTAssertEqual(R1Replay.clusterCount(r.inp), 2)
         XCTAssertGreaterThan(total(r.inp), ReadinessTuning.redTotalCutoff)
-        XCTAssertEqual(r.truth, .red)
+        XCTAssertEqual(r.truth, .yellow)
         XCTAssertEqual(R1Replay.verdict(r.inp), r.truth)
     }
 
-    // 5b. sleepEffLow is the deciding cluster, 1 -> 2: yellow only because of it.
-    func testSleepEffLowTakesOneClusterToTwoAndYellow() throws {
+    // 5b. S3: sleepEffLow is not the second cluster: rhr alone is one cluster, so green, not yellow.
+    func testSleepEffLowIsNotTheSecondCluster() throws {
         let r = try run(P.point(day: 28, rhr: 68, inBed: 9.9))
         XCTAssertTrue(r.inp.sleepEffLow)
-        XCTAssertEqual(R1Replay.clusterCount(r.inp), 2)
+        XCTAssertEqual(R1Replay.clusterCount(r.inp), 1)
         XCTAssertGreaterThan(total(r.inp), ReadinessTuning.yellowTotalCutoff)
-        XCTAssertEqual(r.truth, .yellow)
+        XCTAssertEqual(r.truth, .green)
         XCTAssertEqual(R1Replay.verdict(r.inp), r.truth)
     }
 
