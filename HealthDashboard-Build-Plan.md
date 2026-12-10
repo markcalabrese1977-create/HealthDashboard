@@ -88,6 +88,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 
 - 2026-12-10 workout-hr-cache device check passed 2026-12-10: TRIMP identical on 12/09, overnight background runs 0.3-2.7 s, max of last 50 refreshes 4.2 s, no expiries.
 - 2026-12-10 Stack merged to main in one step: every change ran on device between 12/06 and 12/10. Gates "Stack to main" and "evaluate() purity" closed by this merge (their exits are met).
+- 2026-12-10 Merged branches and their worktrees removed after the stack merge.
 - 2026-12-10 12/10 owner note: cold still lingering six days after the 12/04 sick flag; verdict green +2. Second green morning while unwell (also 12/05). Input for the 1/17 decision on whether the morning rating should cap the verdict.
 - 2026-12-10 First "dashboard softer" disagreement 12/10: owner rated hold back, verdict green +2 on a 30.6% HRV rise.
 - 2026-12-09 S3 device check passed 2026-12-09: SpO2 28 of 28 days produced a value, 2 of 28 score below 0 (12/03, 12/08), verdict log decodes, verdict unchanged.

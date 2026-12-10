@@ -5,22 +5,24 @@ import CryptoKit
 /// R3 changed only `sleepDelta` in the parity goldens (hand-edited, not regenerated).
 /// S3 B then retired the efficiency score: one fixture, green_missing_signals, lost its Sleep Efficiency
 /// driver and "Sleep quality ↓" flag, and rawRecovery/rawTotal/totalScore went -1 to 0 (hand-edited).
-/// This fails if any other golden key differs from main's golden (52dce04) plus those approved lines.
+/// Both edits are in main as of the 2026-12-10 stack merge. This pins the parity golden as of that merge:
+/// it fails if any golden line other than `sleepDelta` changes. The hash is a literal, not a live comparison
+/// with a branch; a deliberate golden change updates it in the same commit, with the reason in the plan.
 final class ReadinessParityGoldenGuardTests: XCTestCase {
 
-    /// SHA-256 of the golden JSON text with every `"sleepDelta": …` line removed. Main's was f2baaf55…;
-    /// this is main's plus the S3 B green_missing_signals edit above.
-    private let mainHashWithoutSleepDelta =
+    /// SHA-256 of the golden JSON text with every `"sleepDelta": …` line removed, as of the 2026-12-10 stack
+    /// merge (includes the S3 B green_missing_signals edit above).
+    private let stackMergeHashWithoutSleepDelta =
         "56f1bbeba60597e4ac0760b69d218da0d688bb2c309a77bcfd8b7f6389ab601b"
 
-    func testOnlySleepDeltaDiffersFromMainGolden() throws {
+    func testGoldenWithoutSleepDeltaMatchesThe20261210StackMergePin() throws {
         let stripped = ReadinessParityGolden.json
             .split(separator: "\n", omittingEmptySubsequences: false)
             .filter { !$0.contains("\"sleepDelta\":") }
             .joined(separator: "\n")
         let hash = SHA256.hash(data: Data(stripped.utf8)).map { String(format: "%02x", $0) }.joined()
-        XCTAssertEqual(hash, mainHashWithoutSleepDelta,
-                       "A golden key other than sleepDelta changed vs main — do not regenerate goldens")
+        XCTAssertEqual(hash, stackMergeHashWithoutSleepDelta,
+                       "A golden key other than sleepDelta changed since the 2026-12-10 stack merge — do not regenerate goldens")
     }
 
     func testSleepDeltaGoldensAreSleepMinusFixedNeed() throws {
