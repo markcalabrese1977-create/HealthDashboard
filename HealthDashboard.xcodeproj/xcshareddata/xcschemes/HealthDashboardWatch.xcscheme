@@ -46,7 +46,6 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "86309A3940DAA2AE3861D6C5"
             BuildableName = "HealthDashboardWatch.app"
-            BlueprintName = "HealthDashboardWatch"
             ReferencedContainer = "container:HealthDashboard.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -63,7 +62,6 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "86309A3940DAA2AE3861D6C5"
             BuildableName = "HealthDashboardWatch.app"
-            BlueprintName = "HealthDashboardWatch"
             ReferencedContainer = "container:HealthDashboard.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

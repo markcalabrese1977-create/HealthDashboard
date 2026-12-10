@@ -400,6 +400,26 @@ struct ReadinessDriver: Codable, Equatable {
 /// Cluster flags are additive on top of the original (dateISO, rawTotal, rawTruth)
 /// schema. Older stored records won't have them — decodeIfPresent defaults to
 /// false so existing log entries decode cleanly without migration.
+/// Per-signal integer scores behind a day's verdict, as the engine computed them.
+/// Identity: hrv + rhr + sleep + (sleepEff only when effScored != false) + temp + spo2 + rr + pain + sick + convergenceBonus == rawRecovery,
+/// and rawRecovery + loadMod == rawTotal.
+struct SignalScores: Codable, Equatable {
+    var hrv: Int
+    var rhr: Int
+    var sleep: Int
+    var sleepEff: Int
+    var temp: Int
+    var spo2: Int
+    var rr: Int
+    var pain: Int
+    var sick: Int
+    var convergenceBonus: Int
+    var loadMod: Int
+    /// S3: false once sleepEff stopped entering rawRecovery (sleepEff then holds the score the OLD rule would
+    /// have given, logged for review). nil = a record written before S3, where sleepEff was scored.
+    var effScored: Bool? = nil
+}
+
 struct DailyVerdictRecord: Codable, Equatable {
     let dateISO: String          // "yyyy-MM-dd"
     let rawTotal: Int            // recoveryScore + loadMod before gating
@@ -429,6 +449,22 @@ struct DailyVerdictRecord: Codable, Equatable {
     // load-origin gate-skip for those days, matching the old no-skip behavior).
     let rawRecoveryTruth: ReadinessStatus
 
+    // Per-signal scores (see SignalScores). Optional + forward-only: nil for records written before
+    // this field existed (decodeIfPresent), same pattern as rawRecovery.
+    let signalScores: SignalScores?
+
+    // R1 (additive, optional, forward-only). `tempUp03` above stays the RAW flag.
+    //   tempCorroborated: nil = no raw temp signal that day; false = raw signal not corroborated
+    //                     (temp scored 0, tempUp03 not counted); true = corroborated (scored as before).
+    //   preR1RawTruth:    the raw verdict the pre-R1 rule would have given, from the same verdictFor.
+    let tempCorroborated: Bool?
+    let preR1RawTruth: ReadinessStatus?
+
+    // S3 D (additive, optional, forward-only): the illness carryover floor. nil = no sick record in the
+    // previous `tempSickCorroborationDays` days (or sick today); false = one existed but the day was already
+    // yellow or red; true = the floor changed the raw verdict from green to yellow. preR1RawTruth is never floored.
+    let illnessFloor: Bool?
+
     init(
         dateISO: String,
         rawTotal: Int,
@@ -443,7 +479,11 @@ struct DailyVerdictRecord: Codable, Equatable {
         rrUp10: Bool = false,
         sleepEffLow: Bool = false,
         sick: Bool = false,
-        rawRecoveryTruth: ReadinessStatus
+        rawRecoveryTruth: ReadinessStatus,
+        signalScores: SignalScores? = nil,
+        tempCorroborated: Bool? = nil,
+        preR1RawTruth: ReadinessStatus? = nil,
+        illnessFloor: Bool? = nil
     ) {
         self.dateISO = dateISO
         self.rawTotal = rawTotal
@@ -459,12 +499,19 @@ struct DailyVerdictRecord: Codable, Equatable {
         self.sleepEffLow = sleepEffLow
         self.sick = sick
         self.rawRecoveryTruth = rawRecoveryTruth
+        self.signalScores = signalScores
+        self.tempCorroborated = tempCorroborated
+        self.preR1RawTruth = preR1RawTruth
+        self.illnessFloor = illnessFloor
     }
 
     private enum CodingKeys: String, CodingKey {
         case dateISO, rawTotal, rawRecovery, rawTruth
         case hrvDown10, hrvDownTrend, hrvConcern, rhrUp4, sleepShort1, tempUp03, rrUp10, sleepEffLow, sick
         case rawRecoveryTruth
+        case signalScores
+        case tempCorroborated, preR1RawTruth
+        case illnessFloor
     }
 
     init(from decoder: Decoder) throws {
@@ -486,6 +533,31 @@ struct DailyVerdictRecord: Codable, Equatable {
         sick = try c.decodeIfPresent(Bool.self, forKey: .sick) ?? false
         // Old records default to rawTruth → gate-skip stays disabled for those days.
         rawRecoveryTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .rawRecoveryTruth) ?? rawTruth
+        signalScores = try c.decodeIfPresent(SignalScores.self, forKey: .signalScores)   // nil for older records
+        tempCorroborated = try c.decodeIfPresent(Bool.self, forKey: .tempCorroborated)
+        preR1RawTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .preR1RawTruth)
+        illnessFloor = try c.decodeIfPresent(Bool.self, forKey: .illnessFloor)
+    }
+}
+
+// MARK: - Displayed truth from the verdict log
+//
+// The verdict log stores each day's RAW truth (before the hysteresis gate) and its load-stripped
+// rawRecoveryTruth, not the truth that was displayed. Nothing changes `truth` after the gate in
+// ReadinessEngine.evaluate(), so the displayed truth is a pure function of the day's raw truth and the
+// previous calendar day's record. This is a COPY of that gate rule (evaluate() is not touched); the
+// parity test in DisplayedTruthTests runs evaluate() on fixtures and fails if the two ever disagree.
+enum DisplayedTruth {
+    static func resolve(raw: ReadinessStatus, previous: DailyVerdictRecord?) -> ReadinessStatus {
+        // The gate acts only on a raw green day.
+        guard raw == .green else { return raw }
+        // No record for the previous day (first run, or a day the app never evaluated): held.
+        guard let previous else { return .yellow }
+        // Yesterday green: confirmed.
+        guard previous.rawTruth != .green else { return .green }
+        // Yesterday not green. If recovery alone was green, the cause was load: nothing to confirm.
+        // Otherwise the cause was recovery signals: hold one more day.
+        return previous.rawRecoveryTruth == .green ? .green : .yellow
     }
 }
 
@@ -501,6 +573,17 @@ enum ReadinessHoldCopy {
     static let title = "Recovery looks good — confirming"
     static let subline = "Confirming before clearing"
     static let message = "Recovery is green today. We’re confirming it with another day of data before clearing the badge to green — train normally and keep it clean, no extra cost or hero sets."
+}
+
+// R1: the one sentence appended to actionMessage when an uncorroborated temp rise is at or above
+// `ReadinessTuning.tempWatchMagnitudeC` (the same condition that blocks push).
+// S3 D: the one sentence appended to actionMessage on a day the illness carryover floor held the verdict at yellow.
+enum IllnessFloorCopy {
+    static let sentence = "Held at yellow: you logged sick in the last few days."
+}
+
+enum TempWatchCopy {
+    static let sentence = "Wrist temp is up with nothing corroborating it. Watching, not scoring."
 }
 
 // Yellow driven purely by training/activity LOAD (no negative recovery drivers). Attributes
@@ -543,6 +626,50 @@ enum ReadinessRedLoadCopy {
     static let headline = "Heavy load today"
     static let subline = "Recovery signals are within range"
     static let explanation = "Today’s training pushed load well above your usual. The red reflects load, not recovery. Keep the rest of today easy."
+}
+
+// Why the headline verdict colour differs from the recommended action. Derived from fields the engine already
+// returns plus the stored manual inputs (the result does not carry sick/pain); ReadinessEngine is untouched.
+// nil = they agree, so there is nothing to explain.
+nonisolated enum DivergenceReason: Codable, Equatable {
+    case sick
+    case pain(Int)
+    case held
+
+    /// Full wording (Watch, detail surfaces).
+    var text: String {
+        switch self {
+        case .sick:          return "Sick reported"
+        case .pain(let n):   return "Pain reported (\(n)/10)"
+        case .held:          return "Held from yesterday"
+        }
+    }
+
+    /// Few characters, for a widget header next to the verdict pill.
+    var shortText: String {
+        switch self {
+        case .sick: return "Sick"
+        case .pain: return "Pain"
+        case .held: return "Held"
+        }
+    }
+
+    /// Mirrors how the engine builds `action` from `rawTruth` (a sick or pain >= 7 day is forced red) and how
+    /// the hysteresis gate builds `truth` (a raw green held amber). Sick wins over pain; both win over a hold.
+    static func make(truth: ReadinessStatus, rawTruth: ReadinessStatus, action: ReadinessStatus,
+                     manual: ManualReadinessInputs) -> DivergenceReason? {
+        guard truth != action else { return nil }
+        let pain = min(max(manual.painLevel, 0), 10)
+        if (manual.isSick || pain >= 7) && rawTruth != .red {
+            return manual.isSick ? .sick : .pain(pain)
+        }
+        if truth != rawTruth { return .held }
+        return nil
+    }
+
+    static func make(result: ReadinessResult, manual: ManualReadinessInputs) -> DivergenceReason? {
+        make(truth: result.truth, rawTruth: result.rawTruth, action: result.action, manual: manual)
+    }
 }
 
 struct ReadinessResult: Codable, Equatable {
@@ -589,6 +716,23 @@ struct ReadinessResult: Codable, Equatable {
     // `loadMod` clause. Lets presentation say a no-push day is load-blocked.
     //   nil = not populated (snapshots/payloads encoded before this field existed, `.empty`)
     var canPushKeyLiftWithoutLoad: Bool? = nil
+
+    // The baselines evaluate() already computes and scores against, exposed unchanged (additive, not read
+    // by any consumer yet). `sleepTarget` is the engine's sleep reference (R3: the fixed ReadinessTuning.sleepNeedHours, 7.5 h).
+    // `tempBase` is nil with fewer than 3 baseline samples. `trimpBase` is the median of positive baseline TRIMP.
+    //   nil = not populated (snapshots/payloads encoded before these fields existed, `.empty`) or no data
+    var rhrBase: Double? = nil
+    var hrvBase: Double? = nil
+    var sleepTarget: Double? = nil
+    var tempBase: Double? = nil
+    var rrBase: Double? = nil
+    var spo2Base: Double? = nil
+    var trimpBase: Double? = nil
+
+    // R1: true = a raw temp signal was corroborated (scored as before); false = it fired but was not
+    // (temp scored 0, not counted); nil = no raw temp signal, or encoded before this field existed.
+    // Display-only: the temp tile uses it for tone.
+    var tempCorroborated: Bool? = nil
 }
 extension ReadinessResult {
     /// Inert placeholder shown only for the instant between view creation and the
@@ -670,13 +814,163 @@ extension ReadinessResult {
 struct WidgetProjection: Codable, Equatable {
     let truth: ReadinessStatus
     let flagCount: Int
-    let rhr: Int
-    let hrv: Int
-    let sleepHours: Double
+    // From the same history.last point the engine evaluated (not the stored snapshot); nil = no reading.
+    let rhr: Int?
+    let hrv: Int?
+    let sleepHours: Double?
     let rhrSeries: [Double?]
     let hrvSeries: [Double?]
     let sleepSeries: [Double?]
+    /// When the projection was last written. NOT the day the verdict is for: a manual edit just after
+    /// midnight re-evaluates cached history that still ends yesterday and stamps today's time on it.
     let updatedAt: Date
+    /// The day (yyyy-MM-dd) of the last history point the engine evaluated, i.e. the day this verdict is
+    /// for. nil on projections written before this field existed; the widget treats nil as stale.
+    var verdictDayISO: String? = nil
+
+    // Why the pill colour and the recommended action differ; nil = they agree (and for projections written
+    // before this field existed, which decode it as nil).
+    var divergenceReason: DivergenceReason? = nil
+
+    /// Self-report gate (S1). false = today has not been rated or skipped on the phone, so the widget shows
+    /// a neutral "Rate on iPhone to reveal" state instead of the verdict and values. nil (projections
+    /// written before this field existed) and true both mean revealed.
+    var todayRevealed: Bool? = nil
+
+    /// A copy with the reveal state changed (used when a rating lands between refreshes).
+    func with(todayRevealed: Bool?) -> WidgetProjection {
+        var c = self
+        c.todayRevealed = todayRevealed
+        return c
+    }
+
+    /// The one place a projection is built, so every writer stamps the verdict day.
+    static func make(readiness: ReadinessResult, snapshot: SharedHealthSnapshot, history: [DailyHealthPoint],
+                     divergenceReason: DivergenceReason? = nil, todayRevealed: Bool? = nil) -> WidgetProjection {
+        WidgetProjection(
+            truth: readiness.truth,
+            flagCount: readiness.flags.count,
+            // From history.last (the day the engine evaluated), not the stored snapshot; nil = no reading.
+            rhr: history.last?.restingHR.map { Int($0.rounded()) },
+            hrv: history.last?.hrvMS.map { Int($0.rounded()) },
+            sleepHours: history.last?.sleepHours,
+            rhrSeries: DaySeries.aligned(history, days: 28) { $0.restingHR },
+            hrvSeries: DaySeries.aligned(history, days: 28) { $0.hrvMS },
+            sleepSeries: DaySeries.aligned(history, days: 28) { $0.sleepHours },
+            updatedAt: snapshot.updatedAt,
+            verdictDayISO: history.last?.dayISO,
+            divergenceReason: divergenceReason,
+            todayRevealed: todayRevealed
+        )
+    }
+}
+
+// MARK: - Self-report render rule (S1)
+//
+// Shared by the widget, the Watch app and the complications, which only ever see `todayRevealed` (the
+// TRUE rated state: false whenever today is unrated, at any hour). The 04:00 night guard is applied here, at
+// render time, so a projection written at 02:00 unrated is shown at 03:59 and withheld at 04:00.
+enum SelfReportRevealRule {
+    /// Local hour at which the morning gate starts (the app's rating sheet uses the same hour).
+    static let selfReportGateStartHour = 4
+
+    static func isNightWindow(_ date: Date, calendar: Calendar = .current) -> Bool {
+        calendar.component(.hour, from: date) < selfReportGateStartHour
+    }
+
+    /// Withheld only when the state says unrated AND the gate has started for the date being rendered.
+    static func isWithheld(todayRevealed: Bool?, at date: Date, calendar: Calendar = .current) -> Bool {
+        todayRevealed == false && !isNightWindow(date, calendar: calendar)
+    }
+
+    /// The next local gate start strictly after `date`.
+    static func nextGateStart(after date: Date, calendar: Calendar = .current) -> Date {
+        calendar.nextDate(after: date, matching: DateComponents(hour: selfReportGateStartHour, minute: 0, second: 0),
+                          matchingPolicy: .nextTime) ?? date.addingTimeInterval(86_400)
+    }
+
+    /// Timeline entry dates: now, the next midnight, and the gate starts, so the widget flips at 04:00 and
+    /// ages at midnight without waiting for a refresh.
+    static func timelineDates(now: Date, hasProjection: Bool, calendar: Calendar = .current) -> [Date] {
+        var dates = WidgetFreshness.entryDates(now: now, hasProjection: hasProjection, calendar: calendar)
+        guard hasProjection else { return dates }
+        let midnight = WidgetFreshness.nextMidnight(after: now, calendar: calendar)
+        for g in [nextGateStart(after: now, calendar: calendar), nextGateStart(after: midnight, calendar: calendar)]
+        where !dates.contains(g) { dates.append(g) }
+        return dates.sorted()
+    }
+}
+
+// MARK: - Widget freshness
+//
+// The widget's verdict is "current" only when it is for the local day of the entry being rendered;
+// otherwise it is "stale". Pure and shared (compiled into the widget extension and the app) so the rule,
+// the timeline dates and the labels can be tested without the widget target.
+enum WidgetFreshness {
+
+    enum State: Equatable {
+        /// No projection has ever been written.
+        case none
+        case current
+        /// The verdict is not for the entry's day, or its day is unknown (a nil verdictDayISO).
+        case stale
+    }
+
+    static func dayISO(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
+    }
+
+    /// `date` is the ENTRY's date, not now: a later entry renders against its own day.
+    static func state(projection: WidgetProjection?, at date: Date, calendar: Calendar = .current) -> State {
+        guard let projection else { return .none }
+        guard let verdictDay = projection.verdictDayISO else { return .stale }
+        return verdictDay == dayISO(date, calendar: calendar) ? .current : .stale
+    }
+
+    /// The next local midnight strictly after `date` (DST-safe: 23 and 25 hour days).
+    static func nextMidnight(after date: Date, calendar: Calendar = .current) -> Date {
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: date) ?? date.addingTimeInterval(86_400)
+        return calendar.startOfDay(for: tomorrow)
+    }
+
+    /// Entry dates for the timeline: now, plus the next local midnight when there is something to age.
+    static func entryDates(now: Date, hasProjection: Bool, calendar: Calendar = .current) -> [Date] {
+        hasProjection ? [now, nextMidnight(after: now, calendar: calendar)] : [now]
+    }
+
+    /// "as of 9:41 PM" when current; "as of Mon 9:41 PM" when stale. The stale time is shown only when
+    /// the last write was on the verdict's own day; otherwise it would date the verdict wrongly, so only
+    /// the verdict's weekday is shown. With no verdict day (legacy projection) the last write is shown.
+    static func asOfLabel(projection: WidgetProjection?, state: State, calendar: Calendar = .current,
+                          locale: Locale = .current) -> String? {
+        guard let projection else { return nil }
+        let time = DateFormatter()
+        time.locale = locale; time.timeZone = calendar.timeZone
+        time.dateStyle = .none; time.timeStyle = .short
+        let weekday = DateFormatter()
+        weekday.locale = locale; weekday.timeZone = calendar.timeZone
+        weekday.setLocalizedDateFormatFromTemplate("EEE")
+
+        switch state {
+        case .none:
+            return nil
+        case .current:
+            return "as of \(time.string(from: projection.updatedAt))"
+        case .stale:
+            guard let verdictDay = projection.verdictDayISO else {
+                return "as of \(weekday.string(from: projection.updatedAt)) \(time.string(from: projection.updatedAt))"
+            }
+            let parts = verdictDay.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3,
+                  let day = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+            else { return "as of \(time.string(from: projection.updatedAt))" }
+            if dayISO(projection.updatedAt, calendar: calendar) == verdictDay {
+                return "as of \(weekday.string(from: day)) \(time.string(from: projection.updatedAt))"
+            }
+            return "as of \(weekday.string(from: day))"
+        }
+    }
 }
 
 // MARK: - Verdict persistence scope
@@ -692,6 +986,13 @@ struct WidgetProjection: Codable, Equatable {
 // calls it synchronously, with no Task or thread hop in between.
 nonisolated enum VerdictPersistence {
     @TaskLocal static var isSuppressed = false
+
+    #if DEBUG
+    /// DEBUG diagnostic hook (R1 replay). When bound, a SUPPRESSED appendVerdictLog hands the record it
+    /// would have written to this box instead of dropping it. Writes nothing; nil (unbound) by default.
+    final class Capture: @unchecked Sendable { var record: DailyVerdictRecord? }
+    @TaskLocal static var capture: Capture? = nil
+    #endif
 
     static func withSuppressedPersistence<T>(_ body: () throws -> T) rethrows -> T {
         try $isSuppressed.withValue(true) {
@@ -710,6 +1011,11 @@ enum SharedStore {
 
     // Widget projection (dumb-mirror render payload; see WidgetProjection)
     static let widgetProjectionKey = "health.widgetProjection.v1"
+
+    // Last attached Sleep Quality result, keyed by the history day it was computed for. The
+    // composite is not a field of the engine's output, so without this the dashboard has none
+    // until the first refresh of a launch (the tile would show a different metric meanwhile).
+    static let sleepQualityKey = "health.sleepQuality.latest.v1"
 
     // History (28d preferred; fallback to legacy 7d key)
     static let historyKey7  = "health.history.7d.v1"     // legacy
@@ -814,8 +1120,30 @@ enum SharedStore {
             return nil
         }
 
-        log("📥 load(widgetProjection) -> truth=\(decoded.truth.rawValue) flags=\(decoded.flagCount) RHR=\(decoded.rhr) HRV=\(decoded.hrv) Sleep=\(String(format: "%.1f", decoded.sleepHours)) updatedAt=\(decoded.updatedAt)")
+        log("📥 load(widgetProjection) -> truth=\(decoded.truth.rawValue) flags=\(decoded.flagCount) RHR=\(decoded.rhr.map(String.init) ?? "nil") HRV=\(decoded.hrv.map(String.init) ?? "nil") Sleep=\(decoded.sleepHours.map { String(format: "%.1f", $0) } ?? "nil") updatedAt=\(decoded.updatedAt)")
         return decoded
+    }
+
+    private struct StoredSleepQuality: Codable {
+        let dayISO: String
+        let result: SleepQualityResult
+    }
+
+    /// Persists the result the pipeline just attached, for `history.last`'s day.
+    static func saveSleepQuality(_ result: SleepQualityResult?, dayISO: String?) {
+        guard let d = defaults(), let result, let dayISO else { return }
+        if let data = try? JSONEncoder().encode(StoredSleepQuality(dayISO: dayISO, result: result)) {
+            d.set(data, forKey: sleepQualityKey)
+        }
+    }
+
+    /// The stored result, only if it was computed for `dayISO` (never a previous day's).
+    static func loadSleepQuality(forDayISO dayISO: String?) -> SleepQualityResult? {
+        guard let dayISO,
+              let data = defaults()?.data(forKey: sleepQualityKey),
+              let stored = try? JSONDecoder().decode(StoredSleepQuality.self, from: data),
+              stored.dayISO == dayISO else { return nil }
+        return stored.result
     }
 
     static func saveWidgetProjection(_ projection: WidgetProjection) {
@@ -823,7 +1151,7 @@ enum SharedStore {
 
         if let data = try? JSONEncoder().encode(projection) {
             d.set(data, forKey: widgetProjectionKey)
-            log("📤 save(widgetProjection) -> truth=\(projection.truth.rawValue) flags=\(projection.flagCount) RHR=\(projection.rhr) HRV=\(projection.hrv) Sleep=\(String(format: "%.1f", projection.sleepHours)) updatedAt=\(projection.updatedAt)")
+            log("📤 save(widgetProjection) -> truth=\(projection.truth.rawValue) flags=\(projection.flagCount) RHR=\(projection.rhr.map(String.init) ?? "nil") HRV=\(projection.hrv.map(String.init) ?? "nil") Sleep=\(projection.sleepHours.map { String(format: "%.1f", $0) } ?? "nil") updatedAt=\(projection.updatedAt)")
         } else {
             log("❌ save(widgetProjection) encode failed")
         }
@@ -1041,6 +1369,34 @@ enum SharedStore {
         return decoded
     }
 
+    /// One dump line for a verdict-log record. Pure: formatting only, no stored state touched.
+    static func verdictLogLine(_ e: DailyVerdictRecord) -> String {
+        var flags: [String] = []
+        if e.hrvDown10    { flags.append("hrvDown10") }
+        if e.hrvDownTrend { flags.append("hrvDownTrend") }
+        if e.hrvConcern   { flags.append("hrvConcern") }
+        if e.rhrUp4       { flags.append("rhrUp4") }
+        if e.sleepShort1  { flags.append("sleepShort1") }
+        if e.tempUp03     { flags.append("tempUp03") }
+        if e.rrUp10       { flags.append("rrUp10") }
+        if e.sleepEffLow  { flags.append("sleepEffLow") }
+        if e.sick         { flags.append("sick") }
+        let flagStr   = flags.isEmpty ? "—" : flags.joined(separator: ",")
+        let recovStr  = e.rawRecovery.map { String($0) } ?? "nil"
+        let scoresStr: String
+        if let sc = e.signalScores {
+            scoresStr = "scores hrv=\(sc.hrv) rhr=\(sc.rhr) sleep=\(sc.sleep) \(sc.effScored == false ? "effOldRule" : "eff")=\(sc.sleepEff) temp=\(sc.temp) spo2=\(sc.spo2) rr=\(sc.rr) pain=\(sc.pain) sick=\(sc.sick) conv=\(sc.convergenceBonus) load=\(sc.loadMod)"
+        } else {
+            scoresStr = "scores n/a"
+        }
+        // R1 fields: appended only when present (older records carry neither).
+        var r1: [String] = []
+        if let c = e.tempCorroborated { r1.append("temp corr=\(c)") }
+        if let p = e.preR1RawTruth { r1.append("preR1=\(p.rawValue)") }
+        let r1Str = (r1.isEmpty ? "" : " | " + r1.joined(separator: " ")) + (e.illnessFloor == true ? " | floor" : "")
+        return "  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)] | \(scoresStr)\(r1Str)"
+    }
+
     /// Prints a human-readable summary of the persisted verdict log to the console.
     /// Read-only: calls only loadVerdictLog(), touches no stored state.
     static func dumpVerdictLog() {
@@ -1050,19 +1406,7 @@ enum SharedStore {
         log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         log("📋 VERDICT LOG — count=\(entries.count) range=\(first)…\(last)")
         for e in entries {
-            var flags: [String] = []
-            if e.hrvDown10    { flags.append("hrvDown10") }
-            if e.hrvDownTrend { flags.append("hrvDownTrend") }
-            if e.hrvConcern   { flags.append("hrvConcern") }
-            if e.rhrUp4       { flags.append("rhrUp4") }
-            if e.sleepShort1  { flags.append("sleepShort1") }
-            if e.tempUp03     { flags.append("tempUp03") }
-            if e.rrUp10       { flags.append("rrUp10") }
-            if e.sleepEffLow  { flags.append("sleepEffLow") }
-            if e.sick         { flags.append("sick") }
-            let flagStr   = flags.isEmpty ? "—" : flags.joined(separator: ",")
-            let recovStr  = e.rawRecovery.map { String($0) } ?? "nil"
-            log("  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)]")
+            log(verdictLogLine(e))
         }
         log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     }
@@ -1085,7 +1429,7 @@ enum SharedStore {
     static func dumpSubThresholdYellows() -> SubThresholdYellowSummary {
         let entries = loadVerdictLog()
         func flagCount(_ e: DailyVerdictRecord) -> Int {
-            [e.hrvConcern, e.rhrUp4, e.sleepShort1, e.tempUp03, e.rrUp10, e.sleepEffLow, e.sick]
+            [e.hrvConcern, e.rhrUp4, e.sleepShort1, e.tempUp03 && (e.tempCorroborated ?? true), e.rrUp10, e.sick]   // S3: sleepEffLow is not counted
                 .filter { $0 }.count
         }
 
@@ -1125,7 +1469,12 @@ enum SharedStore {
 
         // Weekly-summary (and any other result-only) evaluations: no load, no upsert, no
         // trim, no UserDefaults write. See VerdictPersistence.
-        if VerdictPersistence.isSuppressed { return }
+        if VerdictPersistence.isSuppressed {
+            #if DEBUG
+            VerdictPersistence.capture?.record = record
+            #endif
+            return
+        }
 
         guard let d = defaults() else { return }
 
@@ -1147,6 +1496,10 @@ enum SharedStore {
         if let data = try? JSONEncoder().encode(log_) {
             d.set(data, forKey: verdictLogKey)
             log("📤 save(verdictLog) -> count=\(log_.count) today=\(record.dateISO) rawTruth=\(record.rawTruth.rawValue) rawTotal=\(record.rawTotal)")
+            #if DEBUG
+            // The log above keeps only the LAST write per day; this keeps every write (observability only).
+            recordVerdictWrite(record)
+            #endif
             // Shadow verdict (observability only). Inherits the guards above: main app only, and
             // nothing when persistence is suppressed. Never reads or alters the live record.
             recordShadowVerdict(for: record, verdictLog: log_)
@@ -1295,8 +1648,9 @@ enum RedConfirmation: String, Codable, Equatable {
 enum ShadowTuning {
     /// recoveryScore at or below this keeps a one-night red red. Same scale as `rawRecovery`.
     static let redSeverityOverrideRecoveryScore = -10
-    /// Mirrors the literal in ReadinessEngine's forceRed (`pain >= 5 && ...`, ReadinessEngine.swift:391).
-    /// The engine has no named constant to share, and the engine is under modification hold.
+    /// Mirrors ReadinessTuning.painForceRedMinLevel (the engine's forceRed pain threshold). Kept as its
+    /// own literal because this file is compiled into targets that don't include the engine; pinned to
+    /// the engine constant by ReadinessTuningTests.
     static let painSymptomThreshold = 5
     /// Entries kept in the shadow log (one per day, newest kept).
     static let shadowLogRetentionDays = 365
@@ -1590,3 +1944,133 @@ extension SharedStore {
         return lines
     }
 }
+
+#if DEBUG
+// MARK: - Verdict write history (DEBUG only)
+//
+// The verdict log upserts by day, so an earlier write (a green at 6:49 AM) is gone once a later one
+// replaces it. This keeps one line per write, newest last, capped at 200. Write-only observability:
+// nothing reads it back into a verdict, and the engine is untouched (the hook is in appendVerdictLog).
+
+struct VerdictWriteEntry: Codable, Equatable {
+    let date: Date
+    let dateISO: String
+    let rawTruth: String
+    let rawRecoveryTruth: String
+    let flags: [String]
+    let recovery: Int?
+    let total: Int
+    /// Stored manual pain for today (0 when none, or expired).
+    let pain: Int
+    /// The `sick` the evaluation ran with (the record's own flag).
+    let sick: Bool
+}
+
+enum VerdictWriteHistory {
+    static let cap = 200
+
+    /// Pure: appends and keeps the newest `cap`.
+    static func appended(_ existing: [VerdictWriteEntry], _ entry: VerdictWriteEntry, cap: Int = cap) -> [VerdictWriteEntry] {
+        let all = existing + [entry]
+        return all.count > cap ? Array(all.suffix(cap)) : all
+    }
+
+    /// True when `new` carries the same verdict content as `last` (time ignored).
+    static func sameContent(_ last: VerdictWriteEntry, _ new: VerdictWriteEntry) -> Bool {
+        last.dateISO == new.dateISO && last.rawTruth == new.rawTruth
+            && last.rawRecoveryTruth == new.rawRecoveryTruth && last.flags == new.flags
+            && last.recovery == new.recovery && last.total == new.total
+            && last.pain == new.pain && last.sick == new.sick
+    }
+
+    /// Appends only when the entry differs from the last history entry FOR THE SAME DATE; otherwise unchanged.
+    static func appendingIfChanged(_ existing: [VerdictWriteEntry], _ entry: VerdictWriteEntry, cap: Int = cap) -> [VerdictWriteEntry] {
+        if let last = existing.last(where: { $0.dateISO == entry.dateISO }), sameContent(last, entry) { return existing }
+        return appended(existing, entry, cap: cap)
+    }
+
+    /// Entries for the newest `count` distinct dates (all of that date's entries), order preserved.
+    static func lastDates(_ entries: [VerdictWriteEntry], count: Int) -> [VerdictWriteEntry] {
+        let keep = Set(Set(entries.map(\.dateISO)).sorted().suffix(count))
+        return entries.filter { keep.contains($0.dateISO) }
+    }
+
+    static func entry(for record: DailyVerdictRecord, pain: Int, at date: Date) -> VerdictWriteEntry {
+        var flags: [String] = []
+        if record.hrvDown10    { flags.append("hrvDown10") }
+        if record.hrvDownTrend { flags.append("hrvDownTrend") }
+        if record.hrvConcern   { flags.append("hrvConcern") }
+        if record.rhrUp4       { flags.append("rhrUp4") }
+        if record.sleepShort1  { flags.append("sleepShort1") }
+        if record.tempUp03     { flags.append("tempUp03") }
+        if record.rrUp10       { flags.append("rrUp10") }
+        if record.sleepEffLow  { flags.append("sleepEffLow") }
+        if record.sick         { flags.append("sick") }
+        return VerdictWriteEntry(
+            date: date, dateISO: record.dateISO,
+            rawTruth: record.rawTruth.rawValue, rawRecoveryTruth: record.rawRecoveryTruth.rawValue,
+            flags: flags, recovery: record.rawRecovery, total: record.rawTotal,
+            pain: pain, sick: record.sick)
+    }
+
+    /// `2026-12-04 06:49:12 EST | 2026-12-04 | raw=green recoveryTruth=green | recovery=-1 total=-1 | [—] | manual pain=0 sick=false`
+    static func line(_ e: VerdictWriteEntry, timeZone: TimeZone = .current) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
+        return "  \(f.string(from: e.date)) | \(e.dateISO) | raw=\(e.rawTruth) recoveryTruth=\(e.rawRecoveryTruth)"
+            + " | recovery=\(e.recovery.map(String.init) ?? "nil") total=\(e.total)"
+            + " | [\(e.flags.isEmpty ? "—" : e.flags.joined(separator: ","))]"
+            + " | manual pain=\(e.pain) sick=\(e.sick)"
+    }
+}
+
+extension SharedStore {
+    static let verdictWriteHistoryKey = "health.readiness.verdictWriteHistory.v1"
+
+    static func loadVerdictWriteHistory() -> [VerdictWriteEntry] {
+        guard let d = defaults(), let data = d.data(forKey: verdictWriteHistoryKey),
+              let decoded = try? JSONDecoder().decode([VerdictWriteEntry].self, from: data) else { return [] }
+        return decoded
+    }
+
+    /// Pain as stored for today, read without side effects (loadManual removes an expired value; this must not).
+    private static func storedPainForToday(now: Date) -> Int {
+        guard let d = defaults(), let data = d.data(forKey: manualKey),
+              let m = try? JSONDecoder().decode(ManualReadinessInputs.self, from: data),
+              m.enteredDateISO == verdictDayFormatter.string(from: now) else { return 0 }
+        return m.painLevel
+    }
+
+    /// Called by appendVerdictLog after a write that was actually stored.
+    static func recordVerdictWrite(_ record: DailyVerdictRecord, now: Date = Date()) {
+        guard let d = defaults() else { return }
+        let e = VerdictWriteHistory.entry(for: record, pain: storedPainForToday(now: now), at: now)
+        let existing = loadVerdictWriteHistory()
+        let updated = VerdictWriteHistory.appendingIfChanged(existing, e)
+        guard updated != existing else { return }
+        if let data = try? JSONEncoder().encode(updated) { d.set(data, forKey: verdictWriteHistoryKey) }
+    }
+
+    /// Dump: the writes for the last 3 dates only, oldest first. Read-only; returns the lines for tests.
+    @discardableResult
+    static func dumpVerdictWriteHistory(dates: Int = 3) -> [String] {
+        printWriteHistory(VerdictWriteHistory.lastDates(loadVerdictWriteHistory(), count: dates),
+                          header: "last \(dates) date(s)")
+    }
+
+    /// Everything stored (up to the cap), oldest first. Not called by the dump; call it by hand when needed.
+    @discardableResult
+    static func dumpAllVerdictWriteHistory() -> [String] {
+        printWriteHistory(loadVerdictWriteHistory(), header: "all")
+    }
+
+    private static func printWriteHistory(_ entries: [VerdictWriteEntry], header: String) -> [String] {
+        let lines = entries.map { VerdictWriteHistory.line($0) }
+        log("✍️ VERDICT WRITE HISTORY (\(header)) — \(entries.count) write(s), newest last (cap \(VerdictWriteHistory.cap))")
+        for l in lines { log(l) }
+        return lines
+    }
+}
+#endif

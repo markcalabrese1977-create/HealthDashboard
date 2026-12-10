@@ -1,0 +1,181 @@
+import Foundation
+
+// S1: morning self-rating gate. S2 removed the manual session rating: the stored fields below stay decodable
+// but are no longer written (the session side comes from Apple Effort and EP load, see WorkoutEffortCache). Display and storage only: nothing here is read by
+// ReadinessEngine (a source-scan test enforces that).
+
+enum MorningReadiness: String, CaseIterable {
+    case ready, holdBack, takeItEasy, skipped
+
+    var title: String {
+        switch self {
+        case .ready: return "Ready"
+        case .holdBack: return "Hold back"
+        case .takeItEasy: return "Take it easy"
+        case .skipped: return "Skipped"
+        }
+    }
+
+    /// Same scale as ReadinessStatus severity (green 0, yellow 1, red 2). nil for skipped.
+    var severity: Int? {
+        switch self {
+        case .ready: return 0
+        case .holdBack: return 1
+        case .takeItEasy: return 2
+        case .skipped: return nil
+        }
+    }
+}
+
+/// Legacy values of the removed session rating, kept so stored reports still decode.
+enum SessionRating: String, CaseIterable {
+    case strong, normal, poor
+    var title: String { rawValue.capitalized }
+}
+
+/// One day's self-report. Stored as raw strings so a value written by a newer build survives a
+/// read-modify-write here; every field is optional, so older stores decode.
+struct DailySelfReport: Codable, Equatable {
+    var morningReadiness: String? = nil
+    var ratedAt: Date? = nil
+    var sessionRating: String? = nil
+    var sessionRatedAt: Date? = nil
+
+    var morning: MorningReadiness? { morningReadiness.flatMap(MorningReadiness.init(rawValue:)) }
+    var session: SessionRating? { sessionRating.flatMap(SessionRating.init(rawValue:)) }
+}
+
+enum SelfReportMatch {
+    enum Direction: Equatable { case match, dashboardHarsher, dashboardSofter }
+
+    static func severity(_ s: ReadinessStatus) -> Int {
+        switch s { case .green: return 0; case .yellow: return 1; case .red: return 2 }
+    }
+
+    /// nil for a skipped rating.
+    static func direction(rating: MorningReadiness, displayed: ReadinessStatus) -> Direction? {
+        guard let r = rating.severity else { return nil }
+        let d = severity(displayed)
+        return d == r ? .match : (d > r ? .dashboardHarsher : .dashboardSofter)
+    }
+}
+
+enum SelfReportGate {
+    /// Local hour at which the morning gate starts. From local midnight until this hour nothing is withheld
+    /// and no morning rating is accepted for the new day.
+    static let selfReportGateStartHour = SelfReportRevealRule.selfReportGateStartHour
+
+    static func dayISO(_ date: Date, calendar: Calendar = .current) -> String {
+        WidgetFreshness.dayISO(date, calendar: calendar)
+    }
+
+    private static let isoFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    static func previousDayISO(of dateISO: String) -> String? {
+        guard let d = isoFormatter.date(from: dateISO) else { return nil }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        return utc.date(byAdding: .day, value: -1, to: d).map { isoFormatter.string(from: $0) }
+    }
+
+    static func isNightWindow(_ now: Date, calendar: Calendar = .current) -> Bool {
+        SelfReportRevealRule.isNightWindow(now, calendar: calendar)
+    }
+
+    /// The state the widget projection and Watch payload carry as `todayRevealed`: the TRUE rated state
+    /// (false whenever today is unrated, at any hour). The night guard is applied at render time instead.
+    static func todayRevealedState(now: Date, reports: [String: DailySelfReport], calendar: Calendar = .current) -> Bool {
+        reports[dayISO(now, calendar: calendar)]?.morningReadiness != nil
+    }
+
+    /// True when today's verdict and values must not be shown: past the night window, no morning entry.
+    static func isWithheld(now: Date, reports: [String: DailySelfReport], calendar: Calendar = .current) -> Bool {
+        !isNightWindow(now, calendar: calendar) && reports[dayISO(now, calendar: calendar)]?.morningReadiness == nil
+    }
+
+    static func acceptsMorning(now: Date, reports: [String: DailySelfReport], calendar: Calendar = .current) -> Bool {
+        isWithheld(now: now, reports: reports, calendar: calendar)
+    }
+
+}
+
+enum SelfReportStore {
+    static let key = "health.selfReport.v1"
+
+    private static var defaults: UserDefaults? { UserDefaults(suiteName: SharedStore.appGroupID) }
+
+    static func load() -> [String: DailySelfReport] {
+        guard let data = defaults?.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([String: DailySelfReport].self, from: data)
+        else { return [:] }
+        return decoded
+    }
+
+    private static func save(_ all: [String: DailySelfReport]) {
+        if let data = try? JSONEncoder().encode(all) { defaults?.set(data, forKey: key) }
+    }
+
+    /// Write-once per day. Returns whether it was stored.
+    @discardableResult
+    static func setMorning(_ m: MorningReadiness, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        var all = load()
+        guard SelfReportGate.acceptsMorning(now: now, reports: all, calendar: calendar) else { return false }
+        let day = SelfReportGate.dayISO(now, calendar: calendar)
+        var r = all[day] ?? DailySelfReport()
+        r.morningReadiness = m.rawValue
+        r.ratedAt = now
+        all[day] = r
+        save(all)
+        return true
+    }
+
+}
+
+enum SelfReportReveal {
+    /// Raw and displayed truth for a day, from the verdict log. Displayed = DisplayedTruth.resolve with
+    /// the previous day's record. nil when the log has no record for that day (fetch not landed).
+    static func truths(for dateISO: String, log: [DailyVerdictRecord]) -> (raw: ReadinessStatus, displayed: ReadinessStatus)? {
+        guard let rec = log.first(where: { $0.dateISO == dateISO }) else { return nil }
+        let previous = SelfReportGate.previousDayISO(of: dateISO).flatMap { p in log.first { $0.dateISO == p } }
+        return (rec.rawTruth, DisplayedTruth.resolve(raw: rec.rawTruth, previous: previous))
+    }
+
+    /// "You: <rating> · Dashboard: <verdict>"; nil for skipped or unrated; "You: <rating>" until the
+    /// day's verdict is in the log.
+    static func line(report: DailySelfReport?, truths: (raw: ReadinessStatus, displayed: ReadinessStatus)?) -> String? {
+        guard let m = report?.morning, m != .skipped else { return nil }
+        guard let t = truths else { return "You: \(m.title)" }
+        return "You: \(m.title) · Dashboard: \(t.displayed.title)"
+    }
+
+    /// One DEBUG dump line per day.
+    static func dumpLine(dateISO: String, report: DailySelfReport, log: [DailyVerdictRecord], calendar: Calendar = .current, sessions: String = "") -> String {
+        let truths = self.truths(for: dateISO, log: log)
+        let morning = report.morning
+        var rating = "rating=\(report.morningReadiness ?? "—")"
+        if let at = report.ratedAt {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = calendar.timeZone
+            f.dateFormat = "HH:mm"
+            let late = calendar.component(.hour, from: at) >= 12 ? " LATE" : ""
+            rating += " (\(f.string(from: at))\(late))"
+        }
+        let truthText = truths.map { "displayed=\($0.displayed.rawValue) raw=\($0.raw.rawValue)" } ?? "displayed=n/a raw=n/a"
+        var direction = "n/a"
+        if let m = morning, let t = truths, let d = SelfReportMatch.direction(rating: m, displayed: t.displayed) {
+            switch d {
+            case .match: direction = "match"
+            case .dashboardHarsher: direction = "dashboard harsher"
+            case .dashboardSofter: direction = "dashboard softer"
+            }
+        }
+        return "  \(dateISO) | \(rating) | \(truthText) | \(direction) | \(sessions)"
+    }
+}

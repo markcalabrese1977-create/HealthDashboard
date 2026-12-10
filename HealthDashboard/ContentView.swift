@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import WidgetKit
 
@@ -8,6 +9,10 @@ struct ContentView: View {
     @State private var history: [DailyHealthPoint] = SharedStore.loadHistory()
     @State private var manual = SharedStore.loadManual()
     @State private var warmRoom = SharedStore.nightContextTags().contains(.warmRoom)
+    // Self-report gate (S1): today's verdict and values are withheld until the morning question is answered.
+    @State private var selfReports = SelfReportStore.load()
+    @State private var gateWithheld = SelfReportGate.isWithheld(now: Date(), reports: SelfReportStore.load())
+    @State private var revealLine: String? = nil
     @State private var showActionDialog = false
 
     // DXA (manual snapshots)
@@ -38,9 +43,21 @@ struct ContentView: View {
     // completes with full history, and once when manual inputs are edited.
     @State private var readiness: ReadinessResult = .empty
 
-        private var weeklySummary: WeeklySummary? {
-            WeeklySummary.build(history: history, manual: manual)
-        }
+    // The weekly summary is built when its inputs change (see WeeklySummaryCache), never from the body.
+    // Past days come from the verdict log and today from the live result; the engine does not run.
+    @State private var weeklySummary: WeeklySummary? = nil
+    @State private var weeklyCache = WeeklySummaryCache()
+
+    private func refreshWeeklySummary() {
+        // Today is scored from the live result only when it was evaluated on history ending today (not
+        // from cached history ending yesterday, and not the .empty placeholder).
+        let todayTruth = WeeklyVerdictInput.todayTruth(
+            live: readiness, historyLastDayISO: history.last?.dayISO,
+            todayISO: LiveEvaluationPolicy.todayISO())
+        weeklySummary = weeklyCache.summary(
+            history: history,
+            verdicts: WeeklyVerdictInput(records: SharedStore.loadVerdictLog(), todayTruth: todayTruth))
+    }
     
     private var readinessPresentation: ReadinessPresentation {
         readiness.presentation(manual: manual)
@@ -77,27 +94,31 @@ struct ContentView: View {
 
     private var latestRespRate: Double? { latestNonNil(\.respiratoryRate) }
 
-        private var latestSleepEff: Double? {
-            guard let asleep = history.last?.sleepHours,
-                  let inBed = history.last?.sleepInBedHours,
-                  inBed > 0 else { return nil }
-            return asleep / inBed
+    /// 7 calendar-day slots ending at the last history day (SparklineLayout draws nil as a gap).
+    private var recoverySparklines: (rhr: [Double?], hrv: [Double?], sleep: [Double?], temp: [Double?], rr: [Double?], eff: [Double?]) {
+        func series(_ f: @escaping (DailyHealthPoint) -> Double?) -> [Double?] {
+            DaySeries.aligned(history, days: 7, value: f)
         }
+        return (
+            rhr:   series { $0.restingHR },
+            hrv:   series { $0.hrvMS },
+            sleep: series { $0.sleepHours },
+            temp:  series { $0.wristTempDeltaC },
+            rr:    series { $0.respiratoryRate },
+            eff:   DaySeries.aligned(dayISOs: history.map(\.dayISO), values: EfficiencySeries.perNight(history), days: 7)
+        )
+    }
 
-    private var recoverySparklines: (rhr: [Double], hrv: [Double], sleep: [Double], temp: [Double], rr: [Double], eff: [Double]) {
-            let pts = Array(history.suffix(7))
-            return (
-                rhr:   pts.compactMap { $0.restingHR.map { Double($0) } },
-                hrv:   pts.compactMap { $0.hrvMS },
-                sleep: pts.compactMap { $0.sleepHours },
-                temp:  pts.compactMap { $0.wristTempDeltaC },
-                rr:    pts.compactMap { $0.respiratoryRate },
-                            eff:   pts.compactMap {
-                                guard let a = $0.sleepHours, let b = $0.sleepInBedHours, b > 0 else { return nil }
-                                return a / b
-                            }
-                        )
-                    }
+    /// Minimum y-span for a tile sparkline: three engine first-steps (MetricBands); relative steps use the
+    /// given reference, else the series median.
+    private func sparkSpan(_ signal: MetricSignal, _ series: [Double?], reference: Double? = nil) -> Double? {
+        MetricBands.chartSpan(signal, reference: reference ?? hdMedian(series.compactMap { $0 }))
+    }
+
+    private func sparkLabel(_ name: String, _ series: [Double?]) -> String {
+        let latest = series.last(where: { $0 != nil }).flatMap { $0 }.map { String(format: $0 >= 10 ? "%.0f" : "%.1f", $0) }
+        return DaySeries.accessibilityLabel(name: name, days: series.count, latest: latest)
+    }
     private var latestSpO2: Double? { latestNonNil(\.spo2Pct) }
     
     private func fmtSigned1(_ v: Double?) -> String {
@@ -167,150 +188,87 @@ struct ContentView: View {
         return latestWaist - baseWaist
     }
 
-    // MARK: - Trends (7-day window)
+    // MARK: - Trends (7 calendar days; avg/range over the 7 days before the latest day)
     private var trendSummaries: [TrendSummary] {
-        let last7 = Array(history.suffix(7))
-
-        func median(_ xs: [Double]) -> Double? {
-            let s = xs.sorted()
-            guard !s.isEmpty else { return nil }
-            if s.count % 2 == 1 { return s[s.count / 2] }
-            return (s[s.count / 2 - 1] + s[s.count / 2]) / 2.0
-        }
+        let isos = history.map(\.dayISO)
+        let lastISO = history.last?.dayISO
 
         func make(
             title: String,
             unit: String,
             systemImage: String,
-            betterDirection: TrendSummary.BetterDirection,
+            signal: MetricSignal? = nil,
             values: [Double?]
         ) -> TrendSummary {
-            let nums = values.compactMap { $0 }
-            let avg = nums.isEmpty ? nil : nums.reduce(0, +) / Double(nums.count)
-            let mn = nums.min()
-            let mx = nums.max()
-
-            let nowIndex = values.lastIndex(where: { $0 != nil })
-            let nowValue = nowIndex.flatMap { values[$0] }
-
-            let baselineNums: [Double] = {
-                guard let nowIndex, nowIndex > 0 else { return values.compactMap { $0 } }
-                return Array(values.prefix(nowIndex)).compactMap { $0 }
-            }()
-            let baseline = median(baselineNums)
-            let delta = (nowValue != nil && baseline != nil) ? (nowValue! - baseline!) : nil
-
-            let nowDayISO: String? = {
-                guard let nowIndex, nowIndex < last7.count else { return nil }
-                return last7[nowIndex].dayISO
-            }()
-
+            let w = TrendWindow.make(dayISOs: isos, values: values)
+            let nowDayISO: String? = w.latestIndex.flatMap { i in
+                lastISO.flatMap { DaySeries.dayISO(offset: i - 6, from: $0) }
+            }
+            let span = signal.flatMap { MetricBands.chartSpan($0, reference: hdMedian(w.slots.compactMap { $0 })) }
             return TrendSummary(
-                title: title,
-                unit: unit,
-                systemImage: systemImage,
-                values: values,
-                betterDirection: betterDirection,
-                avg: avg,
-                min: mn,
-                max: mx,
-                nowValue: nowValue,
-                nowIndex: nowIndex,
-                nowDayISO: nowDayISO,
-                baselineMedian: baseline,
-                deltaVsBaseline: delta
+                title: title, unit: unit, systemImage: systemImage,
+                values: w.slots, minSpan: span,
+                avg: w.avg, min: w.min, max: w.max, n: w.n,
+                nowValue: w.latest, nowIndex: w.latestIndex, nowDayISO: nowDayISO,
+                windowCaption: DaySeries.caption(days: 7, endISO: lastISO)
             )
         }
 
-        let rhrVals   = last7.map { $0.restingHR }
-        let hrvVals   = last7.map { $0.hrvMS }
-        let sleepVals = last7.map { $0.sleepHours }
-
         var out: [TrendSummary] = [
-                    make(title: "Resting HR", unit: "bpm", systemImage: "heart.fill",         betterDirection: .lower,  values: rhrVals),
-                    make(title: "HRV",        unit: "ms",  systemImage: "waveform.path.ecg", betterDirection: .higher, values: hrvVals),
-                    make(title: "Sleep",      unit: "h",   systemImage: "bed.double.fill",   betterDirection: .higher, values: sleepVals)
-                ]
-                out[0].metric = .rhr
-                out[1].metric = .hrv
-                out[2].metric = .sleep
+            make(title: "Resting HR", unit: "bpm", systemImage: "heart.fill",         signal: .rhr,   values: history.map { $0.restingHR }),
+            make(title: "HRV",        unit: "ms",  systemImage: "waveform.path.ecg", signal: .hrv,   values: history.map { $0.hrvMS }),
+            make(title: "Sleep",      unit: "h",   systemImage: "bed.double.fill",   signal: .sleep, values: history.map { $0.sleepHours })
+        ]
+        out[0].metric = .rhr
+        out[1].metric = .hrv
+        out[2].metric = .sleep
 
-        let wtAbsVals = last7.map { $0.wristTempDeltaC }
-                if wtAbsVals.contains(where: { $0 != nil }) {
-                    // Convert absolute °C to per-day delta vs rolling baseline median
-                    // so Trends shows the same signal as the Recovery Signals tile
-                    let wtDeltaVals: [Double?] = wtAbsVals.enumerated().map { (i, val) in
-                        guard val != nil else { return nil }
-                        let priorVals = wtAbsVals.prefix(i).compactMap { $0 }
-                        guard priorVals.count >= 3, let base = median(priorVals) else { return nil }
-                        return val! - base
-                    }
-                    if wtDeltaVals.contains(where: { $0 != nil }) {
-                                            out.append(make(title: "Wrist Temp Δ", unit: "°C", systemImage: "thermometer", betterDirection: .lower, values: wtDeltaVals))
-                                            out[out.count - 1].metric = .wristTemp
-                                        }
-                }
+        // Absolute °C, as stored; the deviation lives on the tile and detail hero. No delta here.
+        let wtVals = history.map { $0.wristTempDeltaC }
+        if wtVals.contains(where: { $0 != nil }) {
+            out.append(make(title: "Wrist Temp", unit: "°C", systemImage: "thermometer", signal: .wristTemp, values: wtVals))
+            out[out.count - 1].metric = .wristTemp
+        }
 
-        let rrVals = last7.map { $0.respiratoryRate }
-        let spo2Vals = last7.map { $0.spo2Pct }
+        let rrVals = history.map { $0.respiratoryRate }
+        let spo2Vals = history.map { $0.spo2Pct }
         if rrVals.contains(where: { $0 != nil }) {
-                    out.append(make(title: "Resp Rate", unit: "br/min", systemImage: "lungs.fill", betterDirection: .lower, values: rrVals))
-                    out[out.count - 1].metric = .respRate
-                }
+            out.append(make(title: "Resp Rate", unit: "br/min", systemImage: "lungs.fill", signal: .respRate, values: rrVals))
+            out[out.count - 1].metric = .respRate
+        }
         if spo2Vals.contains(where: { $0 != nil }) {
-                    out.append(make(title: "SpO2", unit: "%", systemImage: "drop.fill", betterDirection: .higher, values: spo2Vals))
-                    out[out.count - 1].metric = .spo2
-                }
-
-        let stepsVals = last7.map { $0.steps }
-        let energyVals = last7.map { $0.activeEnergyKcal }
-        let exerciseVals = last7.map { $0.exerciseMinutes }
-        let standVals = last7.map { $0.standHours }
-
-        if stepsVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Steps", unit: "", systemImage: "figure.walk", betterDirection: .neutral, values: stepsVals))
-        }
-        if energyVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Active Energy", unit: "kcal", systemImage: "flame.fill", betterDirection: .neutral, values: energyVals))
-        }
-        if exerciseVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Exercise", unit: "min", systemImage: "figure.run", betterDirection: .neutral, values: exerciseVals))
-        }
-        if standVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Stand", unit: "h", systemImage: "figure.stand", betterDirection: .neutral, values: standVals))
+            out.append(make(title: "SpO2", unit: "%", systemImage: "drop.fill", signal: .spo2, values: spo2Vals))
+            out[out.count - 1].metric = .spo2
         }
 
-        let workoutCountVals = last7.map { $0.workoutCount }
-        let workoutMinVals = last7.map { $0.workoutMinutes }
-        let workoutEnergyVals = last7.map { $0.workoutEnergyKcal }
-
-        if workoutCountVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Workouts", unit: "", systemImage: "dumbbell.fill", betterDirection: .neutral, values: workoutCountVals))
+        func add(_ title: String, _ unit: String, _ icon: String, _ vals: [Double?]) {
+            if vals.contains(where: { $0 != nil }) {
+                out.append(make(title: title, unit: unit, systemImage: icon, values: vals))
+            }
         }
-        if workoutMinVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Workout Time", unit: "min", systemImage: "stopwatch.fill", betterDirection: .neutral, values: workoutMinVals))
-        }
-        if workoutEnergyVals.contains(where: { $0 != nil }) {
-            out.append(make(title: "Workout Energy", unit: "kcal", systemImage: "bolt.fill", betterDirection: .neutral, values: workoutEnergyVals))
-        }
+        add("Steps", "", "figure.walk", history.map { $0.steps })
+        add("Active Energy", "kcal", "flame.fill", history.map { $0.activeEnergyKcal })
+        add("Exercise", "min", "figure.run", history.map { $0.exerciseMinutes })
+        add("Stand", "h", "figure.stand", history.map { $0.standHours })
+        add("Workouts", "", "dumbbell.fill", history.map { $0.workoutCount })
+        add("Workout Time", "min", "stopwatch.fill", history.map { $0.workoutMinutes })
+        add("Workout Energy", "kcal", "bolt.fill", history.map { $0.workoutEnergyKcal })
 
-        let wVals  = last7.map { $0.bodyWeightLb }
-        let bfVals = last7.map { $0.bodyFatPct }
-        let lmVals = last7.map { $0.leanMassLb }
-
+        let wVals  = history.map { $0.bodyWeightLb }
+        let bfVals = history.map { $0.bodyFatPct }
+        let lmVals = history.map { $0.leanMassLb }
         if wVals.contains(where: { $0 != nil }) {
-                    out.append(make(title: "Weight", unit: "lb", systemImage: "scalemass", betterDirection: .lower, values: wVals))
-                    out[out.count - 1].metric = nil
-                    out[out.count - 1].bodyMetric = .weight
-                }
-                if bfVals.contains(where: { $0 != nil }) {
-                    out.append(make(title: "Body Fat", unit: "%", systemImage: "percent", betterDirection: .lower, values: bfVals))
-                    out[out.count - 1].bodyMetric = .bodyFat
-                }
-                if lmVals.contains(where: { $0 != nil }) {
-                    out.append(make(title: "Lean Mass", unit: "lb", systemImage: "figure.strengthtraining.traditional", betterDirection: .higher, values: lmVals))
-                    out[out.count - 1].bodyMetric = .leanMass
-                }
+            out.append(make(title: "Weight", unit: "lb", systemImage: "scalemass", values: wVals))
+            out[out.count - 1].bodyMetric = .weight
+        }
+        if bfVals.contains(where: { $0 != nil }) {
+            out.append(make(title: "Body Fat", unit: "%", systemImage: "percent", values: bfVals))
+            out[out.count - 1].bodyMetric = .bodyFat
+        }
+        if lmVals.contains(where: { $0 != nil }) {
+            out.append(make(title: "Lean Mass", unit: "lb", systemImage: "figure.strengthtraining.traditional", values: lmVals))
+            out[out.count - 1].bodyMetric = .leanMass
+        }
 
         return out
     }
@@ -322,7 +280,9 @@ struct ContentView: View {
                 VStack(spacing: 14) {
                     header
 
-                    DashboardCard(
+                    if gateWithheld { SelfReportPlaceholderCard() }
+                    if !gateWithheld {
+DashboardCard(
                         title: "Readiness",
                         trailing: AnyView(EmptyView())
                     ) {
@@ -362,6 +322,12 @@ struct ContentView: View {
                             Text(readinessPresentation.confidenceLine)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
+
+                            if let revealLine {
+                                Text(revealLine)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
 
                             if !readiness.drivers.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
@@ -464,12 +430,14 @@ struct ContentView: View {
                             }
                         }
                     }
+}
 
-                    if let summary = weeklySummary {
+                    if !gateWithheld, let summary = weeklySummary {
                                             WeeklySummaryCard(summary: summary)
                                         }
 
-                                        DashboardCard(
+                                        if !gateWithheld {
+DashboardCard(
                                             title: "Recovery Signals",
                                             trailing: AnyView(
                                                 Text("Latest / overnight")
@@ -480,17 +448,29 @@ struct ContentView: View {
                                         ) {
                         let cols = [GridItem(.flexible()), GridItem(.flexible())]
 
+                                            // Every engine-scored tile reads one MetricDisplay from history.last (the day the
+                                            // engine evaluated), so value, delta, baseline label and colour cannot disagree.
+                                            let todayPoint = history.last
+                                            let rhrD = MetricPresentation.rhr(result: readiness, today: todayPoint)
+                                            let hrvD = MetricPresentation.hrv(result: readiness, today: todayPoint)
+                                            let sleepD = MetricPresentation.sleep(result: readiness, today: todayPoint)
+                                            let tempD = MetricPresentation.wristTemp(result: readiness, today: todayPoint)
+                                            let rrD = MetricPresentation.respRate(result: readiness, today: todayPoint)
+                                            let effD = MetricPresentation.sleepEfficiency(result: readiness)
+
                                             LazyVGrid(columns: cols, spacing: 10) {
                                                                         MetricTile(
                                                                             title: "Resting HR",
                                                             subtitle: "Latest",
-                                                            value: "\(snapshot.restingHR)",
-                                                            unit: "bpm",
+                                                            value: rhrD.valueText,
+                                                            unit: rhrD.tileUnit,
                                                             systemImage: "heart.fill",
                                                             sparkValues: recoverySparklines.rhr,
-                                                            delta: readiness.rhrDelta,
-                                                            deltaUnit: "bpm",
-                                                            higherIsBetter: false,
+                                sparkSpan: sparkSpan(.rhr, recoverySparklines.rhr),
+                                sparkLabel: sparkLabel("Resting HR", recoverySparklines.rhr),
+                                                            deltaText: rhrD.deltaWithUnit,
+                                                            deltaSuffix: rhrD.baselineName?.suffix ?? "",
+                                                            tone: rhrD.tone,
                                                             metric: .rhr,
                                                             history: history,
                                                             readiness: readiness,
@@ -513,13 +493,15 @@ struct ContentView: View {
                             MetricTile(
                                                             title: "HRV",
                                                             subtitle: "Overnight",
-                                                            value: "\(snapshot.hrv)",
-                                                            unit: "ms",
+                                                            value: hrvD.valueText,
+                                                            unit: hrvD.tileUnit,
                                                             systemImage: "waveform.path.ecg",
                                                             sparkValues: recoverySparklines.hrv,
-                                                            delta: readiness.hrvDelta,
-                                                            deltaUnit: "ms",
-                                                            higherIsBetter: true,
+                                sparkSpan: sparkSpan(.hrv, recoverySparklines.hrv, reference: MetricPresentation.hrv(result: readiness, today: history.last).baselineValue),
+                                sparkLabel: sparkLabel("HRV", recoverySparklines.hrv),
+                                                            deltaText: hrvD.deltaWithUnit,
+                                                            deltaSuffix: hrvD.baselineName?.suffix ?? "",
+                                                            tone: hrvD.tone,
                                                             metric: .hrv,
                                                             history: history,
                                                             readiness: readiness,
@@ -542,14 +524,15 @@ struct ContentView: View {
                             MetricTile(
                                                             title: "Sleep",
                                                             subtitle: "Asleep",
-                                                            value: fmtSleepHM(snapshot.sleepHours),
+                                                            value: sleepD.valueText,
                                                             unit: "",
                                                             systemImage: "bed.double.fill",
                                                             sparkValues: recoverySparklines.sleep,
-                                                            delta: readiness.sleepDelta,
-                                                            deltaUnit: "h",
-                                                            deltaSuffix: "vs target",
-                                                            higherIsBetter: true,
+                                sparkSpan: sparkSpan(.sleep, recoverySparklines.sleep),
+                                sparkLabel: sparkLabel("Sleep", recoverySparklines.sleep),
+                                                            deltaText: sleepD.deltaWithUnit,
+                                                            deltaSuffix: sleepD.baselineName?.suffix ?? "",
+                                                            tone: sleepD.tone,
                                                             metric: .sleep,
                                                             history: history,
                                                             readiness: readiness,
@@ -559,14 +542,16 @@ struct ContentView: View {
                             if wristTempDisplayDelta != nil {
                                 MetricTile(
                                                                     title: "Wrist Temp",
-                                                                    subtitle: "Δ vs baseline",
-                                                                    value: fmtSigned1(wristTempDisplayDelta),
-                                                                    unit: "°C",
+                                                                    subtitle: "Overnight",
+                                                                    value: tempD.valueText,
+                                                                    unit: tempD.tileUnit,
                                                                     systemImage: "thermometer",
                                                                     sparkValues: recoverySparklines.temp,
-                                                                    delta: readiness.tempDelta,
-                                                                    deltaUnit: "°C",
-                                                                    higherIsBetter: false,
+                                sparkSpan: sparkSpan(.wristTemp, recoverySparklines.temp),
+                                sparkLabel: sparkLabel("Wrist temperature", recoverySparklines.temp),
+                                                                    deltaText: tempD.deltaWithUnit,
+                                                                    deltaSuffix: tempD.baselineName?.suffix ?? "",
+                                                                    tone: tempD.tone,
                                                                     metric: .wristTemp,
                                                                     history: history,
                                                                     readiness: readiness,
@@ -587,13 +572,15 @@ struct ContentView: View {
                                 MetricTile(
                                                                     title: "Resp Rate",
                                                                     subtitle: "Sleep avg",
-                                                                    value: fmt1(latestRespRate),
-                                                                    unit: "br/min",
+                                                                    value: rrD.valueText,
+                                                                    unit: rrD.tileUnit,
                                                                     systemImage: "lungs.fill",
                                                                     sparkValues: recoverySparklines.rr,
-                                                                    delta: readiness.rrDelta,
-                                                                    deltaUnit: "br/min",
-                                                                    higherIsBetter: false,
+                                sparkSpan: sparkSpan(.respRate, recoverySparklines.rr),
+                                sparkLabel: sparkLabel("Respiratory rate", recoverySparklines.rr),
+                                                                    deltaText: rrD.deltaWithUnit,
+                                                                    deltaSuffix: rrD.baselineName?.suffix ?? "",
+                                                                    tone: rrD.tone,
                                                                     metric: .respRate,
                                                                     history: history,
                                                                     readiness: readiness,
@@ -601,42 +588,47 @@ struct ContentView: View {
                                                                 )
                             }
 
-                            // Sleep Quality composite (Phase 5) replaces the raw efficiency
-                            // gauge as the headline sleep tile. Composite is today-only (no
-                            // per-day history series), so no sparkline. Falls back to the raw
-                            // efficiency ratio until a composite exists (pre-first-fetch, or an
-                            // unstaged night the engine returns .unavailable for).
-                            if let sq = readiness.sleepQuality, sq != .unavailable {
-                                MetricTile(
-                                                                    title: "Sleep Quality",
-                                                                    subtitle: sq.verdict.title,
-                                                                    value: "\(Int(sq.composite.rounded()))",
-                                                                    unit: "/100",
-                                                                    systemImage: "bed.double.fill",
-                                                                    sparkValues: history.suffix(7).compactMap { $0.sleepCompositeScore },
-                                                                    higherIsBetter: true,
-                                                                    metric: .sleepEff,
-                                                                    history: history,
-                                                                    readiness: readiness,
-                                                                    onTap: { selectedMetric = $0 }
-                                                                )
-                            } else if let eff = latestSleepEff {
-                                MetricTile(
-                                                                    title: "Sleep Eff",
-                                                                    subtitle: "Overnight",
-                                                                    value: "\(Int(eff * 100))%",
-                                                                    unit: "",
-                                                                    systemImage: "bed.double.fill",
-                                                                    sparkValues: recoverySparklines.eff,
-                                                                    delta: readiness.effDelta.map { $0 * 100 },
-                                                                    deltaUnit: "%",
-                                                                    higherIsBetter: true,
-                                                                    metric: .sleepEfficiency,
-                                                                    history: history,
-                                                                    readiness: readiness,
-                                                                    onTap: { selectedMetric = $0 }
-                                                                )
-                            }
+                            // Sleep Quality: one tile identity at all times. The composite comes from the
+                            // pipeline's attached result, restored at launch from the store (or the night's
+                            // persisted composite); it never falls back to a different metric.
+                            let sleepQualityTile = SleepQualityTileModel.make(
+                                sleepQuality: readiness.sleepQuality,
+                                lastPoint: history.last
+                            )
+                            MetricTile(
+                                title: SleepQualityTileModel.title,
+                                subtitle: sleepQualityTile.subtitle,
+                                value: sleepQualityTile.value,
+                                unit: sleepQualityTile.unit,
+                                systemImage: "bed.double.fill",
+                                sparkValues: DaySeries.aligned(history, days: 7) { $0.sleepCompositeScore },
+                                sparkSpan: MetricBands.chartSpan(.sleepQuality, reference: nil),
+                                sparkLabel: "Sleep quality, last 7 days",
+                                metric: .sleepEff,
+                                history: history,
+                                readiness: readiness,
+                                onTap: { selectedMetric = $0 }
+                            )
+
+                            // Sleep Efficiency: always present, from the engine (effCur/effDelta); "—" on
+                            // nights the engine's guard rejects.
+                            MetricTile(
+                                title: "Sleep Efficiency",
+                                subtitle: "Overnight",
+                                value: effD.valueText,
+                                unit: "",
+                                systemImage: "bed.double.fill",
+                                sparkValues: recoverySparklines.eff,
+                                sparkSpan: sparkSpan(.sleepEfficiency, recoverySparklines.eff),
+                                sparkLabel: sparkLabel("Sleep efficiency", recoverySparklines.eff),
+                                deltaText: effD.deltaWithUnit,
+                                deltaSuffix: effD.baselineName?.suffix ?? "",
+                                tone: effD.tone,
+                                metric: .sleepEfficiency,
+                                history: history,
+                                readiness: readiness,
+                                onTap: { selectedMetric = $0 }
+                            )
 
                             if latestSpO2 != nil {
                                 MetricTile(
@@ -653,8 +645,10 @@ struct ContentView: View {
                             }
                         }
                     }
+}
 
-                    DashboardCard(
+                    if !gateWithheld {
+DashboardCard(
                         title: "Load Signals",
                         trailing: AnyView(
                             Button { Task { await backfill7Days(source: .userTap) } } label: {
@@ -677,41 +671,25 @@ struct ContentView: View {
                                                             MetricTile(title: "Workouts", subtitle: "Today", value: "\(snapshot.workoutCountToday)", unit: "", systemImage: "dumbbell.fill")
                                                         }
 
-                                                        let trimp = history.last?.dailyTrimp ?? 0
-                                                        let trimpBase: Double = {
-                                                            let vals = history.dropLast().compactMap { $0.dailyTrimp }.filter { $0 > 0 }
-                                                            guard !vals.isEmpty else { return 0.0 }
-                                                            return vals.reduce(0, +) / Double(vals.count)
-                                                        }()
-                                                        let trimpDelta: Double? = (trimp > 0 && trimpBase > 0) ? trimp - trimpBase : nil
+                                                        // Loads have no engine baseline (Phase 8): value only, neutral, no delta. The
+                                                        // current day is partial, so it is labelled and never compared.
+                                                        let trimpD = MetricPresentation.trainingLoad(today: history.last)
+                                                        let strengthD = MetricPresentation.strengthLoad(today: history.last)
                                                         MetricTile(
                                                             title: "Training Load",
-                                                            subtitle: "TRIMP score",
-                                                            value: trimp > 0 ? "\(Int(trimp.rounded()))" : "—",
+                                                            subtitle: DayCompleteness.subtitle("TRIMP score", dayISO: history.last?.dayISO),
+                                                            value: trimpD.valueText,
                                                             unit: "",
                                                             systemImage: "bolt.heart.fill",
-                                                            delta: trimpDelta,
-                                                                                                deltaUnit: "pts",
-                                                                                                higherIsBetter: false,
                                                             metric: .trainingLoad,
                                                             onTap: { selectedMetric = $0 }
                                                         )
-                            let ml = history.last?.mechanicalLoad ?? 0
-                            let mlBase: Double = {
-                                let vals = history.dropLast().compactMap { $0.mechanicalLoad }.filter { $0 > 0 }
-                                guard !vals.isEmpty else { return 0.0 }
-                                return vals.reduce(0, +) / Double(vals.count)
-                            }()
-                            let mlDelta: Double? = (ml > 0 && mlBase > 0) ? ml - mlBase : nil
                             MetricTile(
                                 title: "Strength Load",
-                                subtitle: "Volume score",
-                                value: ml > 0 ? "\(Int(ml.rounded()))" : "—",
+                                subtitle: DayCompleteness.subtitle("Volume score", dayISO: history.last?.dayISO),
+                                value: strengthD.valueText,
                                 unit: "",
                                 systemImage: "dumbbell.fill",
-                                delta: mlDelta,
-                                deltaUnit: "",
-                                higherIsBetter: false,
                                 metric: .strengthLoad,
                                 onTap: { selectedMetric = $0 }
                             )
@@ -724,6 +702,7 @@ struct ContentView: View {
                                 .padding(.top, 6)
                         }
                     }
+}
 
                     DashboardCard(
                                             title: "Body",
@@ -835,7 +814,8 @@ struct ContentView: View {
                         }
                     }
 
-                    DashboardCard(
+                    if !gateWithheld {
+DashboardCard(
                         title: "Trends",
                         trailing: AnyView(
                             Button { Task { await backfill7Days(source: .userTap) } } label: {
@@ -847,7 +827,7 @@ struct ContentView: View {
                                                         collapsible: true
                                                     ) {
                                                         VStack(alignment: .leading, spacing: 10) {
-                                                            Text("Latest value vs median of prior available days · 7-day window")
+                                                            Text("Latest value · average and range over the 7 days before it (n shown)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
 
@@ -860,6 +840,7 @@ struct ContentView: View {
                                                                                         }
                         }
                     }
+}
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
@@ -884,8 +865,20 @@ struct ContentView: View {
                 // One explicit evaluation from cached history — holds until the
                 // post-fetch assignment in backfill7Days() replaces it. Cached history can still
                 // end yesterday on the first open of a day; that evaluation is shown but not persisted.
-                readiness = LiveEvaluationPolicy.evaluateForLive(history: history, manual: manual)
+                readiness = LiveEvaluationPolicy.restoringSleepQuality(
+                    LiveEvaluationPolicy.evaluateForLive(history: history, manual: manual),
+                    history: history
+                )
+                refreshWeeklySummary()
+                refreshSelfReport()
             }
+            .onChange(of: history) { _, _ in refreshWeeklySummary(); refreshSelfReport() }
+            .onChange(of: readiness.truth) { _, _ in refreshWeeklySummary(); refreshSelfReport() }   // today's live verdict
+            .sheet(isPresented: .constant(gateWithheld)) {
+                SelfRatingSheet(onSelect: submitMorning)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshSelfReport() }
+            .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in refreshSelfReport() }   // the 04:00 gate start
             .sheet(isPresented: $showDXAForm) {
                 DXAFormView(initial: nil) { scan in
                     SharedStore.upsertDXAScan(scan)
@@ -901,6 +894,8 @@ struct ContentView: View {
             .onChange(of: scenePhase) { _, newPhase in
                 guard newPhase == .active else { return }
                 warmRoom = SharedStore.nightContextTags().contains(.warmRoom)
+                refreshWeeklySummary()   // a new calendar day changes the week window
+                refreshSelfReport()
                 Task { await refreshIfStale(maxAgeSeconds: staleThresholdSeconds, source: .foreground) }
             }
             .task {
@@ -910,6 +905,29 @@ struct ContentView: View {
                 await visibleAutoRefreshLoop()
             }
         }
+    }
+
+    // MARK: - Self-report gate (S1)
+
+    /// Re-reads the store and recomputes the gate and the reveal line. Only assigns when something changed,
+    /// so the per-minute tick does not re-render the dashboard.
+    private func refreshSelfReport() {
+        let reports = SelfReportStore.load()
+        if reports != selfReports { selfReports = reports }
+        let withheld = SelfReportGate.isWithheld(now: Date(), reports: reports)
+        if withheld != gateWithheld { gateWithheld = withheld }
+        let today = SelfReportGate.dayISO(Date())
+        // The dashboard verdict is paired only once today's fetch has landed (cached history can end yesterday).
+        let truths = history.last?.dayISO == today
+            ? SelfReportReveal.truths(for: today, log: SharedStore.loadVerdictLog()) : nil
+        let line = SelfReportReveal.line(report: reports[today], truths: truths)
+        if line != revealLine { revealLine = line }
+    }
+
+    private func submitMorning(_ m: MorningReadiness) {
+        let stored = SelfReportStore.setMorning(m)
+        refreshSelfReport()
+        if stored { RefreshPipeline.shared.republishSelfReport() }
     }
 
     private var header: some View {
@@ -938,43 +956,46 @@ struct ContentView: View {
         reeval.sleepQuality = readiness.sleepQuality
         readiness = reeval
 
-        SharedStore.saveWidgetProjection(
-            WidgetProjection(
-                truth: readiness.truth,
-                flagCount: readiness.flags.count,
-                rhr: snapshot.restingHR,
-                hrv: snapshot.hrv,
-                sleepHours: snapshot.sleepHours,
-                rhrSeries: history.suffix(28).map { $0.restingHR },
-                hrvSeries: history.suffix(28).map { $0.hrvMS },
-                sleepSeries: history.suffix(28).map { $0.sleepHours },
-                updatedAt: snapshot.updatedAt
-            )
-        )
+        SharedStore.saveWidgetProjection(WidgetProjection.make(
+            readiness: readiness, snapshot: snapshot, history: history,
+            divergenceReason: DivergenceReason.make(result: readiness, manual: manual),
+            todayRevealed: SelfReportGate.todayRevealedState(now: Date(), reports: SelfReportStore.load())))
 
         WidgetCenter.shared.reloadTimelines(ofKind: "HealthDashboardWidget")
     }
 
     private func backfill7Days(source: RefreshSource) async {
-        // RefreshController owns the isRefreshing guard (it also covers the race between
-        // refreshIfStale's staleness check and this function starting), the 45 s watchdog, and the
-        // orphan guard: a fetch that finishes after a timeout never reaches applyFetched below.
+        // RefreshController owns the isRefreshing guard, the 45 s watchdog and the orphan guard: a fetch
+        // that finishes after a timeout never reaches the pipeline below. The post-fetch steps themselves
+        // live in RefreshPipeline, shared with the background observer; a refresh that joined a fetch
+        // another caller already ingested adopts that result instead of re-running anything.
         let probe = RefreshProbe()
         let outcome = await refresh.run(
             source: source,
             probe: probe,
             fetch: {
                 try await HealthKitManager.shared.requestAuthorization()
-                let points = try await HealthKitManager.shared.fetchLast28Days(didJoinExisting: { probe.joined = $0 })
+                let fetched = try await HealthKitManager.shared.fetchLast28DaysWithGeneration(
+                    didJoinExisting: { probe.joined = $0 }
+                )
+                probe.generation = fetched.generation
 
                 #if DEBUG
-                if let lastDay = points.last?.dayISO {
+                if let lastDay = fetched.points.last?.dayISO {
                     try? await HealthKitManager.shared.debugDumpSleepSamplesForDay(lastDay)
                 }
                 #endif
-                return points
+                return fetched.points
             },
-            apply: { points in applyFetched(points) }
+            apply: { points in
+                _ = SharedStore.checkAppGroupAccess(tag: "backfill7Days() pre-save")
+                switch RefreshPipeline.shared.ingest(points: points, generation: probe.generation, source: source) {
+                case .ran(let result), .alreadyIngested(let result):
+                    adopt(result)
+                case .emptyPoints:
+                    break
+                }
+            }
         )
         guard outcome == .applied else {
             #if DEBUG
@@ -983,114 +1004,42 @@ struct ContentView: View {
             return
         }
 
-        WidgetCenter.shared.reloadTimelines(ofKind: "HealthDashboardWidget")
         // Was previously dumped twice (once here, once before reloadTimelines) —
         // each debugDump() call re-reads snapshot/history/manual from UserDefaults
-        // purely for logging, doubling the "load() called N times per launch" count
-        // for no functional reason since reloadTimelines doesn't change the stored data.
+        // purely for logging, doubling the "load() called N times per launch" count.
         SharedStore.debugDump(tag: "AFTER Backfill 7 Days")
         SharedStore.dumpVerdictLog()
         #if DEBUG
+        SharedStore.dumpSelfReportLog()
         SharedStore.dumpShadowVerdictLog()
+        SharedStore.dumpVerdictWriteHistory()
+        QueryTiming.dump()
         RefreshDurationLog.dumpRefreshDurations()
         SharedStore.dumpSubThresholdYellows()
+        SpO2Last28.dump(history)   // S3 C diagnostic: what the SpO2 bands say about the last 28 days
+        if !R1Replay.hasRun {   // once per launch, after the first applied refresh
+            R1Replay.hasRun = true
+            SharedStore.dumpR1Replay()
+        }
         #endif
     }
 
-    /// Writes one completed fetch: history, snapshot, readiness, widget projection, Watch payload.
-    /// Called only by RefreshController, and only for the run that is still current.
-    private func applyFetched(_ points: [DailyHealthPoint]) {
-                _ = SharedStore.checkAppGroupAccess(tag: "backfill7Days() pre-save")
-
-                SharedStore.saveHistory(points)
-                history = points
-
-                // AFTER
-                if let last = points.last {
-                    print("🧪 Backfill last point day=\(last.dayISO) steps=\(last.steps ?? -1) kcal=\(last.activeEnergyKcal ?? -1) exercise=\(last.exerciseMinutes ?? -1) stand=\(last.standHours ?? -1) workouts=\(last.workoutCount ?? -1)")
-                    var snap = SharedStore.load()
-                    let cal = Calendar.current
-                    let snapIsToday = cal.isDateInToday(snap.updatedAt)
-
-                                        // On a new day, zero load values before writing fresh ones
-                                        if !snapIsToday {
-                                            snap.stepsToday = 0
-                                            snap.activeEnergyTodayKcal = 0
-                                            snap.exerciseMinutesToday = 0
-                                            snap.standHoursToday = 0
-                                            snap.workoutCountToday = 0
-                                        }
-
-                                        // RHR is live — always update
-                                        if let rhr = last.restingHR { snap.restingHR = Int(rhr.rounded()) }
-
-                    // HRV: lock once written today, but allow correction if value changed
-                    let fetchedHRV = last.hrvMS.map { Int($0.rounded()) }
-                    let hrvMismatch = fetchedHRV != nil && fetchedHRV != snap.hrv
-                    if !snapIsToday || hrvMismatch {
-                        if let hrv = last.hrvMS { snap.hrv = Int(hrv.rounded()) }
-                    }
-
-                    // Sleep: always write on a new day — independent of HRV
-                    // During the same day, allow correction if value changed meaningfully (>5 min)
-                    let fetchedSleep = last.sleepHours
-                    let sleepMismatch: Bool = {
-                        guard let fetched = fetchedSleep, let stored = snap.sleepHours as Double? else { return false }
-                        return abs(fetched - stored) > (5.0 / 60.0)  // more than 5 minutes different
-                    }()
-                    if !snapIsToday || sleepMismatch {
-                        if let sleep = last.sleepHours { snap.sleepHours = sleep }
-                        if let inBed = last.sleepInBedHours { snap.sleepInBedHours = inBed }
-                    }
-                    if let steps = last.steps { snap.stepsToday = Int(steps.rounded()) }
-                    if let kcal = last.activeEnergyKcal { snap.activeEnergyTodayKcal = Int(kcal.rounded()) }
-                    if let ex = last.exerciseMinutes { snap.exerciseMinutesToday = Int(ex.rounded()) }
-                    if let st = last.standHours { snap.standHoursToday = st }
-                    if let wc = last.workoutCount { snap.workoutCountToday = Int(wc.rounded()) }
-                    snap.updatedAt = Date()
-                    SharedStore.save(snap)
-                    snapshot = snap
-                }
-
-                // Single post-fetch evaluation with the full 28-day history — the
-                // only place evaluate() runs against complete data per refresh cycle.
-                var evaluated = ReadinessEngine.evaluate(history: history, manual: manual)
-                // Sleep composite (Phase 5): scored from the freshest history + this run's
-                // transient raw segments, assigned alongside the readiness result so it rides
-                // the Watch payload. Not computed by ReadinessEngine (separate engine).
-                evaluated.sleepQuality = SleepQualityEngine.evaluate(
-                    history: history,
-                    todaySegments: HealthKitManager.shared.lastNightSegments,
-                    dumpTrace: true   // headline night only — prints the scored bout list (DEBUG)
-                )
-                readiness = evaluated
-
-                SharedStore.saveWidgetProjection(
-                    WidgetProjection(
-                        truth: readiness.truth,
-                        flagCount: readiness.flags.count,
-                        rhr: snapshot.restingHR,
-                        hrv: snapshot.hrv,
-                        sleepHours: snapshot.sleepHours,
-                        rhrSeries: history.suffix(28).map { $0.restingHR },
-                        hrvSeries: history.suffix(28).map { $0.hrvMS },
-                        sleepSeries: history.suffix(28).map { $0.sleepHours },
-                        updatedAt: snapshot.updatedAt
-                    )
-                )
-
-                // Push the result to the Watch (if paired) — exactly once per refresh
-                // cycle, right after the engine has run against the freshest history.
-                let payload = WatchPayload(
-                    result: readiness,
-                    last7Days: Array(history.suffix(7).reversed()),
-                    updatedAt: Date()
-                )
-                WatchSessionManager.shared.send(payload)
+    /// Takes a pipeline result into view state.
+    private func adopt(_ result: RefreshPipeline.Result) {
+        history = result.points
+        snapshot = result.snapshot
+        readiness = result.readiness
     }
 
     // MARK: - Auto refresh helpers
     private func refreshIfStale(maxAgeSeconds: TimeInterval, source: RefreshSource) async {
+        // The launch, foreground and auto-loop refreshes all come through here. As an XCTest host the app
+        // must not start its own HealthKit fetch (see AppEnvironment). A user tap does not come through here.
+        guard !AppEnvironment.isRunningTests else { return }
+        // A HealthKit background launch builds this view too; its launch .task must not start a
+        // foreground-source fetch that then runs unattended. The scenePhase handler covers the real
+        // transition to active.
+        guard RefreshGate.mayStart(source: source, appState: AppStateSnapshot.current().appState) else { return }
         guard !refresh.isRefreshing else { return }
 
         let previousUpdatedAt = snapshot.updatedAt
@@ -1132,23 +1081,21 @@ fileprivate struct TrendSummary: Identifiable {
     let title: String
     let unit: String
     let systemImage: String
-    let values: [Double?]
+    let values: [Double?]           // 7 calendar-day slots ending at the latest history day
+    let minSpan: Double?
     var metric: HealthMetric? = nil
     var bodyMetric: BodyMetric? = nil
 
-    enum BetterDirection { case higher, lower, neutral }
-    let betterDirection: BetterDirection
-
+    // Over the 7 days before the latest day: the latest day may be partial and is never compared.
     let avg: Double?
     let min: Double?
     let max: Double?
+    let n: Int
 
     let nowValue: Double?
     let nowIndex: Int?
     let nowDayISO: String?
-
-    let baselineMedian: Double?
-    let deltaVsBaseline: Double?
+    let windowCaption: String
 }
 
 fileprivate func fmt(_ v: Double?, digits: Int, unit: String) -> String {
@@ -1173,8 +1120,10 @@ fileprivate struct HDTrendRow: View {
     var onTap: ((HealthMetric) -> Void)? = nil
     var onBodyTap: ((BodyMetric) -> Void)? = nil
 
+    /// The latest point is the current wall-clock day, so a daily total is still accumulating.
     private var isLatestPointToday: Bool {
         summary.nowIndex == summary.values.count - 1
+            && !DayCompleteness.isComplete(dayISO: summary.nowDayISO)
     }
 
     private var nowLabel: String {
@@ -1182,7 +1131,7 @@ fileprivate struct HDTrendRow: View {
         case "Steps", "Active Energy", "Exercise", "Stand", "Workouts", "Workout Time", "Workout Energy":
             return isLatestPointToday ? "Today so far" : "Latest day"
 
-        case "HRV", "Sleep", "Wrist Temp Δ", "Resp Rate", "SpO2":
+        case "HRV", "Sleep", "Wrist Temp", "Resp Rate", "SpO2":
             return "Latest overnight"
 
         case "Weight":
@@ -1205,6 +1154,8 @@ fileprivate struct HDTrendRow: View {
             return 0
         case "Resting HR", "HRV":
             return 0
+        case "Wrist Temp":
+            return 2
         default:
             return 1
         }
@@ -1222,15 +1173,6 @@ fileprivate struct HDTrendRow: View {
 
         let value = String(format: "%.\(digits)f", v)
         return value + (unit.isEmpty ? "" : " \(unit)")
-    }
-
-    private var deltaColor: Color {
-        guard let d = summary.deltaVsBaseline else { return .secondary }
-        switch summary.betterDirection {
-        case .higher:  return d >= 0 ? .green : .secondary
-        case .lower:   return d <= 0 ? .green : .secondary
-        case .neutral: return .secondary
-        }
     }
 
     private func fmtDay(_ iso: String?) -> String {
@@ -1254,10 +1196,20 @@ fileprivate struct HDTrendRow: View {
 
                 Spacer()
 
-                HDTrendSparkline(values: summary.values)
+                HDTrendSparkline(
+                    values: summary.values,
+                    minSpan: summary.minSpan,
+                    accessibilityLabel: DaySeries.accessibilityLabel(
+                        name: summary.title, days: summary.values.count,
+                        latest: summary.nowValue.map { fmtTrendValue($0, digits: digits, unit: summary.unit, title: summary.title) })
+                )
                     .frame(width: 72, height: 28)
                     .opacity(0.85)
             }
+
+            Text(summary.windowCaption)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(nowLabel)
@@ -1282,7 +1234,7 @@ fileprivate struct HDTrendRow: View {
 
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("7d avg")
+                    Text("Prior 7d avg")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
 
@@ -1290,22 +1242,15 @@ fileprivate struct HDTrendRow: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Vs median")
+                    Text("n=\(summary.n) of 7")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-
-                    Text(fmtSignedPlain(summary.deltaVsBaseline, digits: digits, unit: summary.unit))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(deltaColor)
-                        .monospacedDigit()
                 }
 
                 if let lo = summary.min, let hi = summary.max {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Range")
+                        Text("Prior 7d range")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
 
@@ -1353,11 +1298,12 @@ fileprivate struct MetricTile: View {
     let unit: String
     let systemImage: String
     var isDateTime: Bool = false
-    var sparkValues: [Double]? = nil
-    var delta: Double? = nil
-    var deltaUnit: String = ""
-    var deltaSuffix: String = "vs avg"
-    var higherIsBetter: Bool = true
+    var sparkValues: [Double?]? = nil
+    var sparkSpan: Double? = nil
+    var sparkLabel: String? = nil
+    var deltaText: String? = nil        // preformatted by MetricPresentation ("+1.9 bpm")
+    var deltaSuffix: String = ""        // the baseline name ("vs 28d median")
+    var tone: MetricTone = .neutral     // from the engine's scoring bands
     var metric: HealthMetric? = nil
     var history: [DailyHealthPoint] = []
     var readiness: ReadinessResult? = nil
@@ -1396,8 +1342,8 @@ fileprivate struct MetricTile: View {
 
                 Spacer()
 
-                if let vals = sparkValues, vals.count >= 3 {
-                    Sparkline(values: vals.map { Optional($0) })
+                if let vals = sparkValues, vals.compactMap({ $0 }).count >= 3 {
+                    Sparkline(values: vals, minSpan: sparkSpan, accessibilityLabel: sparkLabel)
                         .frame(width: 44, height: 18)
                         .opacity(0.5)
                 }
@@ -1417,15 +1363,15 @@ fileprivate struct MetricTile: View {
                 }
             }
 
-            if let d = delta {
-                let noise = abs(d) < 0.3
-                let favorable = higherIsBetter ? d > 0 : d < 0
-                let color: Color = noise
-                    ? Color.secondary.opacity(0.6)
-                    : favorable ? Color.green.opacity(0.8) : Color.orange.opacity(0.9)
-                let sign = d > 0 ? "+" : ""
-                let numStr = String(format: abs(d) < 10 ? "%.1f" : "%.0f", d)
-                Text("\(sign)\(numStr) \(deltaUnit) \(deltaSuffix)")
+            if let deltaText {
+                let color: Color = {
+                    switch tone {
+                    case .favorable:   return Color.green.opacity(0.8)
+                    case .unfavorable: return Color.orange.opacity(0.9)
+                    case .neutral:     return Color.secondary.opacity(0.6)
+                    }
+                }()
+                Text(deltaSuffix.isEmpty ? deltaText : "\(deltaText) \(deltaSuffix)")
                     .font(.caption2.weight(.medium))
                     .foregroundColor(color)
             }

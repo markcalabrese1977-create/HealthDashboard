@@ -35,8 +35,11 @@ struct ReadinessComplicationProvider: TimelineProvider {
         // asynchronously via WatchConnectivity whenever a refresh completes (which
         // reloads this widget's timeline directly). This policy just tells WidgetKit
         // a reasonable fallback point to ask for a redraw if no push has happened by then.
+        // Plus an entry at the self-report gate hour (04:00), so the withheld state flips without a push.
+        let gate = ReadinessComplicationEntry(date: SelfReportRevealRule.nextGateStart(after: entry.date),
+                                              payload: entry.payload)
         let timeline = Timeline(
-            entries: [entry],
+            entries: [entry, gate],
             policy: .after(Date().addingTimeInterval(12 * 60 * 60))
         )
         completion(timeline)
@@ -50,58 +53,76 @@ struct WatchComplicationEntryView: View {
     var body: some View {
         switch family {
         case .accessoryCircular:
-            CircularComplicationView(payload: entry.payload)
+            CircularComplicationView(payload: entry.payload, at: entry.date)
         case .accessoryRectangular:
-            RectangularComplicationView(payload: entry.payload)
+            RectangularComplicationView(payload: entry.payload, at: entry.date)
         default:
-            RectangularComplicationView(payload: entry.payload)
+            RectangularComplicationView(payload: entry.payload, at: entry.date)
         }
     }
 }
 
 private struct CircularComplicationView: View {
     let payload: WatchPayload?
+    let at: Date
 
     private var status: ReadinessStatus { payload?.result.truth ?? .yellow }
     private var score: Int { payload?.result.totalScore ?? 0 }
 
+    private var withheld: Bool { SelfReportRevealRule.isWithheld(todayRevealed: payload?.todayRevealed, at: at) }   // self-report gate (S1)
+
     var body: some View {
         ZStack {
             AccessoryWidgetBackground()
-            Circle()
-                .fill(WatchVerdictPalette.color(for: status))
-            Text(score > 0 ? "+\(score)" : "\(score)")
-                .font(.system(size: 16, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(.white)
-                .minimumScaleFactor(0.6)
+            if withheld {
+                Image(systemName: "iphone")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            } else {
+                Circle()
+                    .fill(WatchVerdictPalette.color(for: status))
+                Text(score > 0 ? "+\(score)" : "\(score)")
+                    .font(.system(size: 16, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .minimumScaleFactor(0.6)
+            }
         }
     }
 }
 
 private struct RectangularComplicationView: View {
     let payload: WatchPayload?
+    let at: Date
 
     private var status: ReadinessStatus { payload?.result.truth ?? .yellow }
     private var score: Int { payload?.result.totalScore ?? 0 }
 
+    private var withheld: Bool { SelfReportRevealRule.isWithheld(todayRevealed: payload?.todayRevealed, at: at) }   // self-report gate (S1)
+
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            Circle()
-                .fill(WatchVerdictPalette.color(for: status))
-                .frame(width: 8, height: 8)
-                .padding(.top, 3)
+        if withheld {
+            Text("Rate on iPhone to reveal")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+        } else {
+            HStack(alignment: .top, spacing: 6) {
+                Circle()
+                    .fill(WatchVerdictPalette.color(for: status))
+                    .frame(width: 8, height: 8)
+                    .padding(.top, 3)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(WatchVerdictPalette.verdictLabel(for: status).uppercased())
-                    .font(.headline.weight(.bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(WatchVerdictPalette.verdictLabel(for: status).uppercased())
+                        .font(.headline.weight(.bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
 
-                Text(score > 0 ? "+\(score)" : "\(score)")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    Text(score > 0 ? "+\(score)" : "\(score)")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

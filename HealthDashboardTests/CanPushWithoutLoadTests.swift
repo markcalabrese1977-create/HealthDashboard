@@ -85,9 +85,10 @@ final class CanPushWithoutLoadTests: XCTestCase {
         return (r, (rec?.rawTotal ?? 0) - (rec?.rawRecovery ?? 0), recovery)
     }
 
-    // The recovery of the real 10-24 shape: HRV +10% (+1), RHR -3 bpm (+1), sleep above baseline (+1).
+    // Recovery +3: HRV +23% (+2), RHR -3 bpm (+1), sleep 9.0 h scores 0 (S3 removed the +1 long-sleep promotion;
+    // the 10-24 shape had HRV +10% (+1) and relied on it, so HRV is raised to keep the asserted recovery of 3).
     private var recoveryPlus3: Today {
-        var t = Today(); t.hrv = 33; t.rhr = 62; t.sleep = 9.0; t.inBed = 9.7; return t
+        var t = Today(); t.hrv = 37; t.rhr = 62; t.sleep = 9.0; t.inBed = 9.7; return t
     }
 
     private func assertPush(_ r: ReadinessResult, _ full: Bool, _ stripped: Bool,
@@ -152,16 +153,19 @@ final class CanPushWithoutLoadTests: XCTestCase {
         assertPush(o.result, false, false, "rrUp10 only")
     }
 
-    /// The real 10-25 shape: recovery -2 (wrist temp +, SpO2 -), load -1, tempUp03 only.
-    func testFlagBlocked_tempUp03_recoveryMinus2_loadMinus1_falseFalse() {
+    /// The 10-25 shape (wrist temp +0.4, SpO2 -, load -1, tempUp03 only) under R1. Temp is uncorroborated
+    /// and below the watch magnitude, so it scores 0 and no longer blocks push: recovery -1, load -1.
+    /// (Before R1 this was recovery -2 and push blocked by the tempUp03 clause.)
+    func testR1_tempUp03Uncorroborated_noLongerBlocksPush_10_25_shape() {
         var t = Today()
         t.temp = 0.4; t.spo2 = 96.5
         t.baselineTrimp = 30; t.trimp = 40                 // ratio 1.33 -> -1
         let o = run(t)
-        XCTAssertEqual(o.recovery, -2)
+        XCTAssertEqual(o.recovery, -1)
         XCTAssertEqual(o.loadMod, -1)
         XCTAssertEqual(o.result.truth, .green)
-        assertPush(o.result, false, false, "tempUp03 (10-25 shape)")
+        XCTAssertEqual(o.result.tempCorroborated, false)
+        assertPush(o.result, true, true, "uncorroborated tempUp03 (10-25 shape under R1)")
     }
 
     func testFlagBlocked_hrvDown10_falseFalse() {
@@ -178,11 +182,12 @@ final class CanPushWithoutLoadTests: XCTestCase {
         assertPush(o.result, false, false, "rhrUp3")
     }
 
-    func testFlagBlocked_sleepEffLow_falseFalse() {
+    /// S3: the efficiency drop is logged as a raw flag but no longer blocks push.
+    func testSleepEffLow_noLongerBlocksPush_trueTrue() {
         var t = Today(); t.inBed = 9.9                     // efficiency 0.808 vs baseline 0.9195
         let o = run(t)
         XCTAssertEqual(o.result.truth, .green)
-        assertPush(o.result, false, false, "sleepEffLow")
+        assertPush(o.result, true, true, "sleepEffLow (S3)")
     }
 
     /// A gate hold (raw green, display held yellow) is not a load effect: both are false.

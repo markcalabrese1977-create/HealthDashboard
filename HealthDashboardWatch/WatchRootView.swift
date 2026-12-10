@@ -6,15 +6,24 @@ struct WatchRootView: View {
     var body: some View {
         Group {
             if let payload = receiver.payload {
-                TabView {
-                    VerdictTab(payload: payload)
-                        .tag(0)
+                // Self-report gate (S1): no verdict or values until today is rated on the iPhone, from the gate
+                // hour on. Re-evaluated every minute so it flips at 04:00 without a new payload.
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    if SelfReportRevealRule.isWithheld(todayRevealed: payload.todayRevealed, at: context.date) {
+                        RateOnPhonePlaceholder()
+                            .containerBackground(.black, for: .tabView)
+                    } else {
+                        TabView {
+                            VerdictTab(payload: payload)
+                                .tag(0)
 
-                    SignalsTab(payload: payload)
-                        .tag(1)
+                            SignalsTab(payload: payload)
+                                .tag(1)
+                        }
+                        .tabViewStyle(.page)
+                        .containerBackground(.black, for: .tabView)
+                    }
                 }
-                .tabViewStyle(.page)
-                .containerBackground(.black, for: .tabView)
             } else {
                 NoDataPlaceholder()
                     .containerBackground(.black, for: .tabView)
@@ -23,25 +32,17 @@ struct WatchRootView: View {
     }
 }
 
-// MARK: - Favorability (display-only — maps an already-computed delta to a
-// green/yellow/red status using the same 3-state vocabulary as ReadinessStatus,
-// purely for Watch-side coloring. Does not reproduce any ReadinessEngine scoring.)
+// MARK: - Colour (display-only)
+// Text and tone for every engine signal come from one MetricDisplay (MetricPresentation), the same value
+// the phone renders: green only where the engine awards points, orange where it deducts, grey otherwise.
+// Red is reserved for a red verdict.
 
-private func favorability(_ delta: Double?, higherIsBetter: Bool, noiseThreshold: Double) -> ReadinessStatus {
-    guard let d = delta else { return .yellow }
-    if abs(d) < noiseThreshold { return .yellow }
-    let favorable = higherIsBetter ? d > 0 : d < 0
-    return favorable ? .green : .red
-}
-
-private func arrow(_ d: Double) -> String { d >= 0 ? "↑" : "↓" }
-
-private func fmtSleepHM(_ hours: Double?) -> String {
-    guard let hours else { return "--" }
-    let totalMinutes = Int((hours * 60).rounded())
-    let h = totalMinutes / 60
-    let m = totalMinutes % 60
-    return "\(h)h \(m)m"
+private func toneColor(_ tone: MetricTone) -> Color {
+    switch tone {
+    case .favorable:   return WatchVerdictPalette.color(for: .green)
+    case .unfavorable: return WatchVerdictPalette.color(for: .yellow)   // the palette's orange
+    case .neutral:     return Color.gray
+    }
 }
 
 // MARK: - Tab 1: Today's verdict
@@ -52,15 +53,9 @@ private struct VerdictTab: View {
     private var result: ReadinessResult { payload.result }
     private var today: DailyHealthPoint? { payload.last7Days.first }
 
-    // HRV is shown as a % delta (matching how the iPhone app frames HRV moves) —
-    // derived locally from the already-computed result.hrvDelta (ms) and today's
-    // raw value, since ReadinessResult only exposes the absolute-ms delta.
-    private var hrvPctDelta: Double? {
-        guard let delta = result.hrvDelta, let cur = today?.hrvMS else { return nil }
-        let base = cur - delta
-        guard base > 0 else { return nil }
-        return delta / base
-    }
+    private var hrvD: MetricDisplay { MetricPresentation.hrv(result: result, today: today) }
+    private var rhrD: MetricDisplay { MetricPresentation.rhr(result: result, today: today) }
+    private var sleepD: MetricDisplay { MetricPresentation.sleep(result: result, today: today) }
 
     var body: some View {
         ScrollView {
@@ -94,6 +89,12 @@ private struct VerdictTab: View {
                         .font(.subheadline.weight(.medium))
                         .multilineTextAlignment(.center)
 
+                    if let reason = payload.divergenceReason {
+                        Text(reason.text)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+
                     Text(result.actionMessage)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -108,24 +109,21 @@ private struct VerdictTab: View {
                 VStack(spacing: 6) {
                     VerdictSignalRow(
                         name: "HRV",
-                        value: fmtInt(today?.hrvMS, unit: "ms"),
-                        delta: hrvPctDelta,
-                        deltaText: hrvPctDelta.map { "\(arrow($0))\(Int((abs($0) * 100).rounded()))%" },
-                        status: favorability(hrvPctDelta, higherIsBetter: true, noiseThreshold: 0.05)
+                        value: hrvD.valueText == "—" ? "--" : "\(hrvD.valueText) ms",
+                        deltaText: hrvD.percentText,
+                        color: toneColor(hrvD.tone)
                     )
                     VerdictSignalRow(
                         name: "RHR",
-                        value: fmtInt(today?.restingHR, unit: nil),
-                        delta: result.rhrDelta,
-                        deltaText: result.rhrDelta.map { "\(arrow($0))\(Int(abs($0).rounded()))bpm" },
-                        status: favorability(result.rhrDelta, higherIsBetter: false, noiseThreshold: 2)
+                        value: rhrD.valueText == "—" ? "--" : rhrD.valueText,
+                        deltaText: rhrD.deltaWithUnit,
+                        color: toneColor(rhrD.tone)
                     )
                     VerdictSignalRow(
                         name: "Sleep",
-                        value: fmtSleepHM(today?.sleepHours),
-                        delta: result.sleepDelta,
-                        deltaText: result.sleepDelta.map { "\(arrow($0))\(String(format: "%.1f", abs($0)))h" },
-                        status: favorability(result.sleepDelta, higherIsBetter: true, noiseThreshold: 0.3)
+                        value: sleepD.valueText == "—" ? "--" : sleepD.valueText,
+                        deltaText: sleepD.deltaWithUnit,
+                        color: toneColor(sleepD.tone)
                     )
                 }
 
@@ -142,20 +140,13 @@ private struct VerdictTab: View {
     private func signedScore(_ v: Int) -> String {
         v > 0 ? "+\(v)" : "\(v)"
     }
-
-    private func fmtInt(_ v: Double?, unit: String?) -> String {
-        guard let v else { return "--" }
-        let n = "\(Int(v.rounded()))"
-        return unit.map { "\(n) \($0)" } ?? n
-    }
 }
 
 private struct VerdictSignalRow: View {
     let name: String
     let value: String
-    let delta: Double?
     let deltaText: String?
-    let status: ReadinessStatus
+    let color: Color
 
     var body: some View {
         HStack {
@@ -175,8 +166,10 @@ private struct VerdictSignalRow: View {
             Text(deltaText ?? "--")
                 .font(.caption2.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(WatchVerdictPalette.color(for: status))
-                .frame(width: 56, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .foregroundStyle(color)
+                .frame(width: 64, alignment: .trailing)
         }
     }
 }
@@ -197,89 +190,52 @@ private struct SignalsTab: View {
         return "Qual \(Int(sq.composite.rounded()))"
     }
 
+    private var hrvD: MetricDisplay { MetricPresentation.hrv(result: result, today: today) }
+    private var rhrD: MetricDisplay { MetricPresentation.rhr(result: result, today: today) }
+    private var rrD: MetricDisplay { MetricPresentation.respRate(result: result, today: today) }
+    private var tempD: MetricDisplay { MetricPresentation.wristTemp(result: result, today: today) }
+    private var sleepD: MetricDisplay { MetricPresentation.sleep(result: result, today: today) }
+
     private let compactColumns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
                 LazyVGrid(columns: compactColumns, spacing: 8) {
-                    SignalTile(
-                        name: "HRV",
-                        value: fmt(today?.hrvMS, digits: 0),
-                        unit: "ms",
-                        delta: result.hrvDelta,
-                        deltaText: result.hrvDelta.map { "\(arrow($0))\(String(format: "%.0f", abs($0)))ms" },
-                        status: favorability(result.hrvDelta, higherIsBetter: true, noiseThreshold: 1)
-                    )
-                    SignalTile(
-                        name: "RHR",
-                        value: fmt(today?.restingHR, digits: 0),
-                        unit: "bpm",
-                        delta: result.rhrDelta,
-                        deltaText: result.rhrDelta.map { "\(arrow($0))\(String(format: "%.0f", abs($0)))bpm" },
-                        status: favorability(result.rhrDelta, higherIsBetter: false, noiseThreshold: 2)
-                    )
-                    SignalTile(
-                        name: "Resp Rate",
-                        value: fmt(today?.respiratoryRate, digits: 1),
-                        unit: "br/min",
-                        delta: result.rrDelta,
-                        deltaText: result.rrDelta.map { "\(arrow($0))\(String(format: "%.1f", abs($0)))" },
-                        status: favorability(result.rrDelta, higherIsBetter: false, noiseThreshold: 1)
-                    )
-                    SignalTile(
-                        name: "Wrist Temp",
-                        value: result.tempDelta.map { "\(arrow($0))\(String(format: "%.1f", abs($0)))°" } ?? "--",
-                        unit: "",
-                        delta: nil,
-                        deltaText: nil,
-                        status: favorability(result.tempDelta, higherIsBetter: false, noiseThreshold: 0.2)
-                    )
+                    SignalTile(name: "HRV", value: hrvD.valueText.dashed, unit: hrvD.tileUnit,
+                               deltaText: hrvD.deltaWithUnit, color: toneColor(hrvD.tone))
+                    SignalTile(name: "RHR", value: rhrD.valueText.dashed, unit: rhrD.tileUnit,
+                               deltaText: rhrD.deltaWithUnit, color: toneColor(rhrD.tone))
+                    SignalTile(name: "Resp Rate", value: rrD.valueText.dashed, unit: rrD.tileUnit,
+                               deltaText: rrD.deltaWithUnit, color: toneColor(rrD.tone))
+                    SignalTile(name: "Wrist Temp", value: tempD.valueText.dashed, unit: tempD.tileUnit,
+                               deltaText: tempD.deltaWithUnit, color: toneColor(tempD.tone))
                 }
 
                 SignalTile(
                     name: "Sleep",
-                    value: fmtSleepHM(today?.sleepHours),
+                    value: sleepD.valueText.dashed,
                     unit: "",
                     secondaryValue: sleepQualityText,
-                    delta: result.sleepDelta,
-                    deltaText: result.sleepDelta.map { "\(arrow($0))\(String(format: "%.1f", abs($0)))h" },
-                    status: favorability(result.sleepDelta, higherIsBetter: true, noiseThreshold: 0.3),
+                    deltaText: sleepD.deltaWithUnit,
+                    color: toneColor(sleepD.tone),
                     fullWidth: true
                 )
 
+                // Loads are not scored against a baseline: value only, neutral.
                 if let ml = today?.mechanicalLoad, ml > 0 {
-                    SignalTile(
-                        name: "Mechanical Load",
-                        value: fmt(ml, digits: 0),
-                        unit: "",
-                        delta: nil,
-                        deltaText: nil,
-                        status: .yellow,
-                        fullWidth: true
-                    )
+                    SignalTile(name: "Mechanical Load", value: MetricPresentation.strengthLoad(today: today).valueText,
+                               unit: "", deltaText: nil, color: toneColor(.neutral), fullWidth: true)
                 }
 
                 if let trimp = today?.dailyTrimp, trimp > 0 {
-                    SignalTile(
-                        name: "TRIMP",
-                        value: fmt(trimp, digits: 0),
-                        unit: "",
-                        delta: nil,
-                        deltaText: nil,
-                        status: .yellow,
-                        fullWidth: true
-                    )
+                    SignalTile(name: "TRIMP", value: MetricPresentation.trainingLoad(today: today).valueText,
+                               unit: "", deltaText: nil, color: toneColor(.neutral), fullWidth: true)
                 }
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 8)
         }
-    }
-
-    private func fmt(_ v: Double?, digits: Int) -> String {
-        guard let v else { return "--" }
-        return String(format: "%.\(digits)f", v)
     }
 }
 
@@ -288,9 +244,8 @@ private struct SignalTile: View {
     let value: String
     let unit: String
     var secondaryValue: String? = nil
-    let delta: Double?
     let deltaText: String?
-    let status: ReadinessStatus
+    let color: Color
     var fullWidth: Bool = false
 
     var body: some View {
@@ -324,7 +279,7 @@ private struct SignalTile: View {
             if let deltaText {
                 HStack {
                     Spacer()
-                    DeltaBadge(text: deltaText, status: status)
+                    DeltaBadge(text: deltaText, color: color)
                 }
             }
         }
@@ -336,7 +291,7 @@ private struct SignalTile: View {
         )
         .overlay(alignment: .topLeading) {
             Circle()
-                .fill(WatchVerdictPalette.color(for: status))
+                .fill(color)
                 .frame(width: 7, height: 7)
                 .padding(6)
         }
@@ -345,19 +300,37 @@ private struct SignalTile: View {
 
 private struct DeltaBadge: View {
     let text: String
-    let status: ReadinessStatus
+    let color: Color
 
     var body: some View {
         Text(text)
             .font(.caption2.weight(.semibold))
             .monospacedDigit()
-            .foregroundStyle(WatchVerdictPalette.color(for: status))
+            .foregroundStyle(color)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(
                 Capsule()
-                    .fill(WatchVerdictPalette.color(for: status).opacity(0.18))
+                    .fill(color.opacity(0.18))
             )
+    }
+}
+
+// MARK: - Withheld placeholder (today not yet rated on the iPhone)
+
+private struct RateOnPhonePlaceholder: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "iphone")
+                .font(.system(size: 32))
+                .foregroundStyle(.secondary)
+
+            Text("Rate on iPhone to reveal")
+                .font(.footnote.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
     }
 }
 
@@ -377,4 +350,9 @@ private struct NoDataPlaceholder: View {
         }
         .padding()
     }
+}
+
+private extension String {
+    /// "—" from MetricPresentation is "--" on the small Watch face.
+    var dashed: String { self == "—" ? "--" : self }
 }

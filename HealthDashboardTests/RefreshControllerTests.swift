@@ -194,6 +194,17 @@ final class RefreshControllerTests: XCTestCase {
         XCTAssertEqual(RefreshDurationLog.line(log[0]), "⏱ refresh: \(log[0].ms) ms, outcome=success, source=foreground, joined=true")
     }
 
+    func testErrorEntriesCarryTheErrorDescriptionAndOthersDoNot() async {
+        struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
+        let c = makeController(timeout: 2)
+        _ = await c.run(source: .userTap, fetch: { payload(1) }, apply: { self.apply($0) })
+        _ = await c.run(source: .userTap, fetch: { throw Boom() }, apply: { self.apply($0) })
+        let log = RefreshDurationLog.load()
+        XCTAssertEqual(log.map(\.outcome), ["success", "error"])
+        XCTAssertNil(log[0].errorDescription)
+        XCTAssertEqual(log[1].errorDescription, "Boom: boom")
+    }
+
     func testFailureSetsErrorTextAndResetsRefreshing() async {
         struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
         let c = makeController(timeout: 2)
@@ -239,7 +250,14 @@ final class HealthKitFetchAbandonTests: XCTestCase {
         m.last28DaysFetchOperation = { try await hung.wait() }
 
         let creator = Task { @MainActor in try await m.fetchLast28Days() }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        // Wait until the creator's fetch has actually started (a fixed sleep raced under load).
+        var waited = 0
+        while await hung.calls == 0 && waited < 400 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            waited += 1
+        }
+        let started = await hung.calls
+        XCTAssertEqual(started, 1, "the creator's fetch must be in flight before it is abandoned")
 
         m.abandonInFlightLast28DaysFetch()
 

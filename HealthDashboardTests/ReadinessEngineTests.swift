@@ -116,11 +116,15 @@ final class ReadinessEngineTests: XCTestCase {
         XCTAssertTrue(result.flags.contains("Resp Rate ↑"))
     }
 
-    func testPoorSleepEfficiencyContributesToYellowWhenClustered() {
+    func testPoorSleepEfficiencyNoLongerChangesTheVerdict() {
+        // S3: the efficiency drop is measured but neither scored nor counted: the verdict equals the same day
+        // with efficiency at baseline (was yellow only because efficiency was the second cluster).
         let result = eval(history(today: point(day: 28, rhr: 70, sleep: 7.8, inBed: 9.6)))
-        XCTAssertEqual(result.truth, .yellow)
+        let twin = eval(history(today: point(day: 28, rhr: 70, sleep: 7.8, inBed: 8.5)))
+        XCTAssertEqual(result.truth, twin.truth)
+        XCTAssertEqual(result.totalScore, twin.totalScore)
         XCTAssertTrue(result.flags.contains("RHR ↑"))
-        XCTAssertTrue(result.flags.contains("Sleep quality ↓"))
+        XCTAssertFalse(result.flags.contains("Sleep quality ↓"))
     }
 
     func testLoadSpikeCreatesGuardrailsButDoesNotAutomaticallyForceRed() {
@@ -368,8 +372,9 @@ final class ReadinessEngineTests: XCTestCase {
     }
 
     func testElevatedWristTempIsNegative() {
-        // Baseline temp series = all 36.5. Today = 37.3 (d = +0.8 → tempScore = −3).
-        let result = eval(history(today: point(day: 28, temp: 37.3)))
+        // Baseline temp series = all 36.5. Today = 37.3 (d = +0.8 → tempScore = −3). R1: temp scores only
+        // when corroborated, so RHR is up 3 bpm (rhrUp3).
+        let result = eval(history(today: point(day: 28, rhr: 68, temp: 37.3)))
         XCTAssertTrue(result.flags.contains("Wrist Temp ↑"))
         let d = result.drivers.first(where: { $0.label == "Wrist Temp" })
         XCTAssertTrue(d?.isNegative ?? false, "Elevated wrist temp must be a negative driver")
@@ -382,16 +387,15 @@ final class ReadinessEngineTests: XCTestCase {
         XCTAssertFalse(result.flags.contains("Wrist Temp ↑"), "Wrist temp within ±0.2 must not flag")
     }
 
-    func testSleepAboveBaselinePlusHalfHourEarnsPositiveScore() {
-        // Baseline sleep = 8h. Today = 8.6h (> base + 0.5). sleepScore should be +1.
+    func testSleepAboveBaselineEarnsNoPositiveScore() {
+        // S3: baseline sleep = 8h, today = 8.6h. Long sleep is not rewarded: no Sleep driver at all.
         let result = eval(history(today: point(day: 28, sleep: 8.6, inBed: 9.0)))
-        let d = result.drivers.first(where: { $0.label == "Sleep" })
-        XCTAssertFalse(d?.isNegative ?? true, "Sleep meaningfully above baseline must be a positive driver")
+        XCTAssertNil(result.drivers.first(where: { $0.label == "Sleep" }), "no positive (or any) Sleep driver above need")
     }
 
     func testSleepShortMoreThanOneHourBelow() {
-        // Baseline sleep = 8h. Target = max(7, 8) = 8h. Today = 6.8h (short = 1.2h > 1.0).
-        let result = eval(history(today: point(day: 28, sleep: 6.8)))
+        // Fixed sleep need = 7.5h (ReadinessTuning). Today = 6.4h (short = 1.1h > 1.0 gap).
+        let result = eval(history(today: point(day: 28, sleep: 6.4)))
         XCTAssertTrue(result.flags.contains("Sleep ↓"))
     }
 
@@ -529,8 +533,8 @@ final class ReadinessEngineTests: XCTestCase {
     }
 
     func testSleepDeltaPositiveWhenAboveTarget() {
-        // sleepTarget = max(7, sleepBase). With base = 8h, target = 8h.
-        // Today = 9h → sleepDelta = 9 − 8 = +1.0.
+        // sleepTarget = fixed sleepNeedHours (7.5h), independent of the 8h baseline.
+        // Today = 9h → sleepDelta = 9 − 7.5 = +1.5.
         var hist = (1...27).map { point(day: $0, sleep: 8.0) }
         hist.append(point(day: 28, sleep: 9.0, inBed: 9.5))
         let result = eval(hist)
@@ -1268,5 +1272,61 @@ final class ReadinessEngineTests: XCTestCase {
         let sorted = JSONEncoder()
         sorted.outputFormatting = [.sortedKeys]
         XCTAssertEqual(try sorted.encode(logA), try sorted.encode(logB))
+    }
+
+    // MARK: - R3: fixed sleep need (7.5 h), baseline median 8.2 h
+
+    private func r3History(sleep: Double) -> [DailyHealthPoint] {
+        let base = (1...27).map { point(day: $0, sleep: 8.2, inBed: 8.9) }
+        return base + [point(day: 28, sleep: sleep, inBed: sleep + 0.7)]
+    }
+
+    private func r3SleepDriver(_ r: ReadinessResult) -> ReadinessDriver? {
+        r.drivers.first(where: { $0.label == "Sleep" })
+    }
+
+    func testR3SleepJustUnderBaselineButAboveNeedScoresZeroAndNoDriver() {
+        clearVerdictLog()
+        let r = eval(r3History(sleep: 7.667))
+        XCTAssertNil(r3SleepDriver(r), "7.667 h is above the fixed 7.5 h need: no Sleep driver")
+        XCTAssertFalse(r.flags.contains("Sleep ↓"))
+    }
+
+    func testR3SleepSlightlyUnderNeedScoresMinusOneWithDriverText() throws {
+        clearVerdictLog()
+        let r = eval(r3History(sleep: 6.917))
+        let d = try XCTUnwrap(r3SleepDriver(r))
+        XCTAssertTrue(d.isNegative)
+        XCTAssertEqual(d.impact, 1, "6.917 h is 0.583 h short → −1")
+        XCTAssertEqual(r.driverDisplays().first(where: { $0.label == "Sleep" })?.subtitle,
+                       "0.6 h under target.")
+    }
+
+    func testR3SleepShort1ClusterFlagUsesGapFromFixedNeed() throws {
+        clearVerdictLog()
+        _ = eval(r3History(sleep: 6.417))
+        let rec = try XCTUnwrap(SharedStore.loadVerdictLog().first { $0.dateISO == todayISO() })
+        XCTAssertTrue(rec.sleepShort1, "6.417 h ≤ 7.5 − 1.0")
+        clearVerdictLog()
+        _ = eval(r3History(sleep: 6.6))
+        let rec2 = try XCTUnwrap(SharedStore.loadVerdictLog().first { $0.dateISO == todayISO() })
+        XCTAssertFalse(rec2.sleepShort1, "6.6 h is within 1.0 h of need")
+    }
+
+    func testS3NoRecoveryNightPromotionAboveNeedPlusMargin() {
+        clearVerdictLog()
+        XCTAssertNil(r3SleepDriver(eval(r3History(sleep: 8.6))), "S3: 8.6 > 7.5 + 1.0 no longer earns +1")
+        clearVerdictLog()
+        XCTAssertNil(r3SleepDriver(eval(r3History(sleep: 8.4))))
+    }
+
+    func testR3TileDeltaMatchesDriverRowNumberForSameNight() throws {
+        clearVerdictLog()
+        let r = eval(r3History(sleep: 6.917))
+        let delta = try XCTUnwrap(r.sleepDelta)
+        XCTAssertEqual(delta, 6.917 - 7.5, accuracy: 1e-9)
+        let tile = String(format: "%.1f", abs(delta))
+        let row = try XCTUnwrap(r.driverDisplays().first(where: { $0.label == "Sleep" })?.subtitle)
+        XCTAssertEqual(row, "\(tile) h under target.")
     }
 }

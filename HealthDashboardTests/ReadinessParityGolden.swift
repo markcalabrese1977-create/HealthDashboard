@@ -11,9 +11,9 @@ enum ReadinessParityGolden {
       "hrvConcern": false,
       "hrvDown10": false,
       "hrvDownTrend": false,
-      "rawRecovery": -1,
+      "rawRecovery": 0,
       "rawRecoveryTruth": "green",
-      "rawTotal": -1,
+      "rawTotal": 0,
       "rawTruth": "green",
       "rhrUp4": false,
       "rrUp10": false,
@@ -29,25 +29,15 @@ enum ReadinessParityGolden {
       "canPushKeyLift": false,
       "cardioLoad": 0,
       "confidence": "low",
-      "drivers": [
-        {
-          "consecutiveDays": 0,
-          "impact": 1,
-          "isNegative": true,
-          "label": "Sleep Efficiency",
-          "reason": "Fragmented sleep — even with adequate duration."
-        }
-      ],
+      "drivers": [],
       "effBase": 0.9195402298850576,
       "effCur": 0.8620689655172414,
       "effDelta": -0.05747126436781613,
-      "flags": [
-        "Sleep quality ↓"
-      ],
+      "flags": [],
       "mechanicalLoad": 0,
       "rawTruth": "green",
-      "sleepDelta": -0.5,
-      "totalScore": -1,
+      "sleepDelta": 0,
+      "totalScore": 0,
       "truth": "yellow"
     }
   },
@@ -84,7 +74,7 @@ enum ReadinessParityGolden {
       "rawTruth": "green",
       "rhrDelta": 0,
       "rrDelta": 0,
-      "sleepDelta": 0,
+      "sleepDelta": 0.5,
       "tempDelta": 0,
       "totalScore": 0,
       "truth": "yellow"
@@ -123,7 +113,7 @@ enum ReadinessParityGolden {
       "rawTruth": "green",
       "rhrDelta": -45,
       "rrDelta": 0,
-      "sleepDelta": 0,
+      "sleepDelta": 0.5,
       "tempDelta": 0,
       "totalScore": 0,
       "truth": "yellow"
@@ -172,7 +162,7 @@ enum ReadinessParityGolden {
       "rawTruth": "green",
       "rhrDelta": 0,
       "rrDelta": 0,
-      "sleepDelta": 0,
+      "sleepDelta": 0.5,
       "tempDelta": 0,
       "totalScore": -3,
       "truth": "yellow"
@@ -221,7 +211,7 @@ enum ReadinessParityGolden {
       "rawTruth": "red",
       "rhrDelta": 0,
       "rrDelta": 0,
-      "sleepDelta": 0,
+      "sleepDelta": 0.5,
       "tempDelta": 0,
       "totalScore": -7,
       "truth": "red"
@@ -285,7 +275,7 @@ enum ReadinessParityGolden {
       "rawTruth": "red",
       "rhrDelta": 8,
       "rrDelta": 2.1999999999999993,
-      "sleepDelta": -2.5,
+      "sleepDelta": -2,
       "tempDelta": 0,
       "totalScore": -9,
       "truth": "red"
@@ -334,7 +324,7 @@ enum ReadinessParityGolden {
       "rawTruth": "yellow",
       "rhrDelta": 0,
       "rrDelta": 0,
-      "sleepDelta": 0,
+      "sleepDelta": 0.5,
       "tempDelta": 0,
       "totalScore": -4,
       "truth": "yellow"
@@ -391,7 +381,7 @@ enum ReadinessParityGolden {
       "rawTruth": "yellow",
       "rhrDelta": 5,
       "rrDelta": 0,
-      "sleepDelta": 0,
+      "sleepDelta": 0.5,
       "tempDelta": 0,
       "totalScore": -3,
       "truth": "yellow"
@@ -440,7 +430,7 @@ enum ReadinessParityGolden {
       "rawTruth": "green",
       "rhrDelta": 0,
       "rrDelta": 1.5,
-      "sleepDelta": 0,
+      "sleepDelta": 0.5,
       "tempDelta": 0,
       "totalScore": -1,
       "truth": "yellow"
@@ -479,7 +469,7 @@ enum ReadinessParityGolden {
       "rawTruth": "yellow",
       "rhrDelta": 0,
       "rrDelta": 0,
-      "sleepDelta": 0,
+      "sleepDelta": 0.5,
       "tempDelta": 0,
       "totalScore": -4,
       "truth": "yellow"

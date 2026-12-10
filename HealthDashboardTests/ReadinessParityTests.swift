@@ -9,6 +9,32 @@ import XCTest
 
 final class ReadinessParityTests: XCTestCase {
 
+    // The engine reads today's mechanical load from the Elite Performance App Group suite
+    // (MechanicalLoadReader). That suite is shared with another app on the same simulator or device, so a
+    // value written there changes the result. The goldens assume none for today: clear today's key for
+    // the duration of each test and put back whatever was there.
+    private static let mechanicalLoadSuite = "group.com.markcalabrese.eliteperformance"
+    private var savedMechanicalLoad: Any?
+    private var mechanicalLoadKey = ""
+
+    override func setUp() {
+        super.setUp()
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        mechanicalLoadKey = "mechanicalLoad." + f.string(from: Date())
+        let suite = UserDefaults(suiteName: Self.mechanicalLoadSuite)
+        savedMechanicalLoad = suite?.object(forKey: mechanicalLoadKey)
+        suite?.removeObject(forKey: mechanicalLoadKey)
+    }
+
+    override func tearDown() {
+        let suite = UserDefaults(suiteName: Self.mechanicalLoadSuite)
+        if let savedMechanicalLoad { suite?.set(savedMechanicalLoad, forKey: mechanicalLoadKey) }
+        else { suite?.removeObject(forKey: mechanicalLoadKey) }
+        super.tearDown()
+    }
+
     struct Fixture {
         let name: String
         let history: [DailyHealthPoint]
@@ -159,15 +185,26 @@ final class ReadinessParityTests: XCTestCase {
             let out = try Self.run(f)
             let want = try XCTUnwrap(g[f.name], f.name)
 
-            // DailyVerdictRecord: every field, exact.
-            XCTAssertEqual(try XCTUnwrap(out["record"] as? NSDictionary),
+            // DailyVerdictRecord: every pre-existing field, exact. `signalScores` was added after the
+            // golden (R0 commit 3); asserted in SignalScoresTests.
+            var gotRecord = try XCTUnwrap(out["record"] as? [String: Any])
+            gotRecord.removeValue(forKey: "signalScores")
+            // R1 fields added after the golden; asserted in TempCorroborationTests.
+            gotRecord.removeValue(forKey: "tempCorroborated")
+            gotRecord.removeValue(forKey: "preR1RawTruth")
+            XCTAssertEqual(gotRecord as NSDictionary,
                            try XCTUnwrap(want["record"] as? NSDictionary),
                            "\(f.name): DailyVerdictRecord drifted from main golden")
 
             // ReadinessResult: every pre-existing field, exact (new field excluded here).
             var got = try XCTUnwrap(out["result"] as? [String: Any])
             got.removeValue(forKey: "rawRecoveryTruth")
+            got.removeValue(forKey: "tempCorroborated")           // R1; asserted in TempCorroborationTests
             got.removeValue(forKey: "canPushKeyLiftWithoutLoad")   // added after the golden; asserted in CanPushWithoutLoadTests
+            // Baselines added after the golden (R0 commit 2); asserted in ReadinessBaselinesTests.
+            for k in ["rhrBase", "hrvBase", "sleepTarget", "tempBase", "rrBase", "spo2Base", "trimpBase"] {
+                got.removeValue(forKey: k)
+            }
             XCTAssertEqual(got as NSDictionary, try XCTUnwrap(want["result"] as? NSDictionary),
                            "\(f.name): ReadinessResult drifted from main golden")
         }

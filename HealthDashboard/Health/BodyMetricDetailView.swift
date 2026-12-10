@@ -221,7 +221,9 @@ struct BodyMetricDetailView: View {
                             lineWidth: 2.5,
                             height: 100,
                             showDot: true,
-                            showRangeBand: false
+                            showRangeBand: false,
+                            gaps: .bridge,      // sparse readings (weigh-ins): connect across missing days
+                            accessibilityLabel: "\(metric.title), last 28 days"
                         )
                         .frame(height: 100)
 

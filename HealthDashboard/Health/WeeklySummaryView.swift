@@ -16,14 +16,55 @@ struct WeeklySummary {
             return t - p
         }
 
+        /// Narrative and arrow share one rule: the engine's tone for the week-over-week change.
+        /// `.up` = the engine would award points, `.down` = it would deduct, `.neutral` = inside its band
+        /// (or an unscored move, e.g. a drop in resp rate).
         var direction: Direction {
-            guard let d = delta else { return .neutral }
-            if abs(d) < 0.5 { return .neutral }
-            let improved = higherIsBetter ? d > 0 : d < 0
-            return improved ? .up : .down
+            switch tone {
+            case .favorable:   return .up
+            case .unfavorable: return .down
+            case .neutral:     return .neutral
+            }
         }
 
         enum Direction { case up, down, neutral }
+
+        /// Unit shown after a week-over-week DELTA. A change in a percentage is percentage points, the
+        /// unit the detail screen and the engine's efficiency band use; the weekly value itself stays "%".
+        var deltaUnit: String { unit == "%" ? "pp" : unit }
+
+        // MARK: Engine-band tone (what the weekly arrow shows)
+
+        /// The week-over-week change against the engine's own bands: nil when there is no change to judge
+        /// or no band for this row. HRV is judged as a fraction of the prior-week mean.
+        private var judged: Double? {
+            guard let d = delta else { return nil }
+            if title == "HRV" {
+                guard let p = priorWeekAvg, p > 0 else { return nil }
+                return d / p
+            }
+            return d
+        }
+
+        /// True when the change leaves the engine's neutral band (the arrow then shows the move).
+        var movedBeyondNeutral: Bool {
+            guard let j = judged, let band = MetricBands.weeklyNeutral(title: title) else { return false }
+            return abs(j) > band
+        }
+
+        /// Green only where the engine would award points, orange where it would deduct, grey otherwise
+        /// (a drop in resp rate and an efficiency gain are never scored).
+        var tone: MetricTone {
+            guard movedBeyondNeutral, let j = judged else { return .neutral }
+            switch title {
+            case "Resting HR": return j < 0 ? .favorable : .unfavorable
+            case "HRV":        return j > MetricBands.hrvUpFraction ? .favorable : (j < 0 ? .unfavorable : .neutral)
+            case "Sleep":      return j > 0 ? .favorable : .unfavorable
+            case "Sleep Eff":  return j < 0 ? .unfavorable : .neutral
+            case "Resp Rate":  return j > 0 ? .unfavorable : .neutral
+            default:           return .neutral
+            }
+        }
     }
 
     let thisWeek: [DailyHealthPoint]
@@ -35,8 +76,32 @@ struct WeeklySummary {
     /// Training / strength load for the completed days of this week vs the same days last week.
     /// Additive: nil when there are no completed days yet or a window day is missing from history.
     var loadComparison: LoadWeekComparison? = nil
+    /// Days of the week the readiness pill is averaged over (days with no verdict-log record are dropped).
+    var scoredDays: Int = 0
+    /// Days elapsed this ISO week, Monday through today (1...7).
+    var elapsedDays: Int = 7
 
-    static func build(history: [DailyHealthPoint], manual: ManualReadinessInputs, today: Date = Date()) -> WeeklySummary? {
+    /// "n of m days", only when some elapsed day could not be scored.
+    var scoredDaysNote: String? {
+        scoredDays < elapsedDays ? "\(scoredDays) of \(elapsedDays) days" : nil
+    }
+
+    /// Days from this ISO week's Monday through `today`, inclusive.
+    static func daysElapsed(today: Date) -> Int {
+        let cal = Calendar(identifier: .iso8601)
+        guard let start = cal.dateInterval(of: .weekOfYear, for: today)?.start else { return 7 }
+        let n = (cal.dateComponents([.day], from: start, to: cal.startOfDay(for: today)).day ?? 6) + 1
+        return max(1, min(7, n))
+    }
+
+    // Internal (not private) so the log-based build in WeeklyVerdicts.swift can use it. That file is
+    // app-only; this one is also compiled into the widget extension, so it must not reference it.
+    // `scoring` maps this week's history days to the per-day scores (2 green, 1 yellow, 0 red).
+    static func assemble(
+        history: [DailyHealthPoint],
+        today: Date,
+        scoring: ([DailyHealthPoint]) -> [Int]
+    ) -> WeeklySummary? {
         guard history.count >= 7 else { return nil }
 
         let cal = Calendar(identifier: .iso8601) // Monday-anchored
@@ -64,15 +129,7 @@ struct WeeklySummary {
             return vals.reduce(0, +) / Double(vals.count)
         }
 
-        func effAvg(_ pts: [DailyHealthPoint]) -> Double? {
-            let vals: [Double] = pts.compactMap { pt in
-                guard let a = pt.sleepHours, let b = pt.sleepInBedHours,
-                      b > 0, b >= a + 0.08 else { return nil }
-                return (a / b) * 100
-            }
-            guard !vals.isEmpty else { return nil }
-            return vals.reduce(0, +) / Double(vals.count)
-        }
+        func effAvg(_ pts: [DailyHealthPoint]) -> Double? { EfficiencySeries.averagePercent(pts) }
 
         let metrics: [MetricWeek] = [
             MetricWeek(
@@ -107,20 +164,8 @@ struct WeeklySummary {
             ),
         ]
 
-        // Weekly readiness scores
-        let scores: [Int] = thisWeek.map { pt in
-            let r = VerdictPersistence.withSuppressedPersistence {
-                ReadinessEngine.evaluate(
-                    history: history.filter { $0.dayISO <= pt.dayISO },
-                    manual: manual
-                )
-            }
-            switch r.truth {
-            case .green: return 2
-            case .yellow: return 1
-            case .red: return 0
-            }
-        }
+        // Weekly readiness scores (the caller decides where they come from).
+        let scores = scoring(thisWeek)
         let avgScore = scores.isEmpty ? nil : Double(scores.reduce(0, +)) / Double(scores.count)
         let readinessColor: ReadinessStatus = {
             guard let a = avgScore else { return .green }
@@ -138,7 +183,9 @@ struct WeeklySummary {
             narrative: narrative,
             avgReadinessScore: avgScore,
             readinessColor: readinessColor,
-            loadComparison: LoadWeekComparison.compute(history: history, today: today)
+            loadComparison: LoadWeekComparison.compute(history: history, today: today),
+            scoredDays: scores.count,
+            elapsedDays: daysElapsed(today: today)
         )
     }
 
@@ -396,7 +443,16 @@ struct WeeklySummaryCard: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    WeekReadinessPill(status: summary.readinessColor)
+                    // Days with no verdict-log record are dropped; say how many count when some were.
+                    if let note = summary.scoredDaysNote {
+                        Text(note)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    // No pill when no day could be scored (it would read as a verdict).
+                    if summary.avgReadinessScore != nil {
+                        WeekReadinessPill(status: summary.readinessColor)
+                    }
                 }
 
                 // Narrative
@@ -466,44 +522,31 @@ private struct WeekMetricRow: View {
 
     private func fmtVal(_ v: Double?) -> String {
         guard let v else { return "--" }
-        if metric.title == "Sleep" {
-            let h = Int(v)
-            let m = Int((v - Double(h)) * 60)
-            return "\(h)h \(m)m"
-        }
+        if metric.title == "Sleep" { return SignedFormat.duration(v) }
         let unitStr = metric.unit.isEmpty ? "" : (metric.unit == "%" ? "%" : " \(metric.unit)")
                 return String(format: "%.\(metric.formatDigits)f", v) + unitStr
     }
 
     private var arrowColor: Color {
-        switch metric.direction {
-        case .up: return .green
-        case .down: return .orange
-        case .neutral: return .secondary
+        switch metric.tone {
+        case .favorable:   return .green
+        case .unfavorable: return .orange
+        case .neutral:     return .secondary
         }
     }
 
     private var arrowIcon: String {
-            guard let d = metric.delta else { return "minus" }
-            switch metric.direction {
-            case .neutral: return "minus"
-            case .up, .down:
-                // Arrow shows the direction the value moved, not whether it improved
-                return d > 0 ? "arrow.up" : "arrow.down"
-            }
-        }
+        guard let d = metric.delta, metric.movedBeyondNeutral else { return "minus" }
+        // Arrow shows the direction the value moved, not whether it improved
+        return d > 0 ? "arrow.up" : "arrow.down"
+    }
 
     private var deltaStr: String {
-            guard let d = metric.delta else { return "" }
-            let absd = abs(d)
-            if metric.title == "Sleep" {
-                let h = Int(absd)
-                let m = Int((absd - Double(h)) * 60)
-                return m > 0 ? "\(h)h \(m)m" : "\(h)h"
-            }
-            let unitStr = metric.unit == "%" ? "%" : " \(metric.unit)"
-            return String(format: "%.\(metric.formatDigits)f", absd) + unitStr
-        }
+        guard let d = metric.delta else { return "" }
+        let absd = abs(d)
+        if metric.title == "Sleep" { return SignedFormat.duration(absd) }
+        return String(format: "%.\(metric.formatDigits)f", absd) + " \(metric.deltaUnit)"
+    }
 
     var body: some View {
         HStack(spacing: 8) {
