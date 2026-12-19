@@ -48,7 +48,8 @@ final class RefreshPipeline {
         var todayRevealed: (Date) -> Bool = { _ in true }
         /// No run has happened yet this launch: flip the reveal state on the stored projection instead.
         var restampStoredProjection: (Bool) -> Void = { _ in }
-        /// Reveal-time capture (now, the day of the newest history point). RED STUB: not wired yet.
+        /// Reveal-time capture (now, the day of the newest history point): SelfReportStore.captureReveal.
+        /// Write-once per day; display and storage only.
         var captureReveal: (Date, String?) -> Void = { _, _ in }
 
         static let live = Dependencies(
@@ -73,6 +74,9 @@ final class RefreshPipeline {
             restampStoredProjection: { revealed in
                 guard let stored = SharedStore.loadWidgetProjection() else { return }
                 SharedStore.saveWidgetProjection(stored.with(todayRevealed: revealed))
+            },
+            captureReveal: { now, latestDay in
+                SelfReportStore.captureReveal(now: now, latestPointDayISO: latestDay, log: SharedStore.loadVerdictLog())
             }
         )
     }
@@ -130,6 +134,8 @@ final class RefreshPipeline {
         let manual = deps.loadManual()
         var readiness = deps.evaluate(points, manual)
         deps.attachSleepQuality(&readiness, points, source)
+        // Today's verdict is in the log now: capture it if today was rated before it existed.
+        deps.captureReveal(now, last.dayISO)
 
         let divergence = DivergenceReason.make(result: readiness, manual: manual)
         // The engine has run and logged either way; the self-report gate only decides what is displayed.
@@ -158,6 +164,8 @@ final class RefreshPipeline {
             deps.reloadTimelines()
             return
         }
+        // Rated after today's verdict was already in: capture it now.
+        deps.captureReveal(now, r.points.last?.dayISO)
         let divergence = DivergenceReason.make(result: r.readiness, manual: deps.loadManual())
         deps.saveProjection(WidgetProjection.make(readiness: r.readiness, snapshot: r.snapshot, history: r.points,
                                                   divergenceReason: divergence, todayRevealed: revealed))

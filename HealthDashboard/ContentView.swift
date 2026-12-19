@@ -917,17 +917,16 @@ DashboardCard(
         let withheld = SelfReportGate.isWithheld(now: Date(), reports: reports)
         if withheld != gateWithheld { gateWithheld = withheld }
         let today = SelfReportGate.dayISO(Date())
-        // The dashboard verdict is paired only once today's fetch has landed (cached history can end yesterday).
-        let truths = history.last?.dayISO == today
-            ? SelfReportReveal.truths(for: today, log: SharedStore.loadVerdictLog()) : nil
-        let line = SelfReportReveal.line(report: reports[today], truths: truths)
+        // The verdict captured at reveal (SelfReportStore.captureReveal), not the latest record: the line
+        // does not change when the day's verdict is rewritten later.
+        let line = SelfReportReveal.line(report: reports[today])
         if line != revealLine { revealLine = line }
     }
 
     private func submitMorning(_ m: MorningReadiness) {
         let stored = SelfReportStore.setMorning(m)
+        if stored { RefreshPipeline.shared.republishSelfReport() }   // captures the verdict if today's is already in
         refreshSelfReport()
-        if stored { RefreshPipeline.shared.republishSelfReport() }
     }
 
     private var header: some View {

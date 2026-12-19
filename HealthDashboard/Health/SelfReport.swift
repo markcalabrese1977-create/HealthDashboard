@@ -141,11 +141,29 @@ enum SelfReportStore {
         return true
     }
 
-    /// RED STUB: reveal-time capture not built yet.
+    /// Reveal-time capture, write-once per day. At the first moment today has both a morning entry (rating or
+    /// skip) and a verdict to show, stores that verdict on today's report. "A verdict to show" = the newest
+    /// history point is today AND the log has today's record: the engine dates its record by the clock, so a
+    /// run on history that still ends yesterday writes a "today" record from yesterday's data (the guard the
+    /// card line used before). Later rewrites of the day's record never change what was captured.
+    /// Returns whether it stored. Display and storage only: the engine never reads it.
     @discardableResult
     static func captureReveal(now: Date = Date(), latestPointDayISO: String?, log: [DailyVerdictRecord],
                               calendar: Calendar = .current) -> Bool {
-        false
+        var all = load()
+        let day = SelfReportGate.dayISO(now, calendar: calendar)
+        guard var r = all[day], r.morningReadiness != nil, r.revealedAt == nil,
+              latestPointDayISO == day,
+              let record = log.first(where: { $0.dateISO == day }),
+              let t = SelfReportReveal.truths(for: day, log: log)
+        else { return false }
+        r.revealedDisplayed = t.displayed.rawValue
+        r.revealedRaw = t.raw.rawValue
+        r.revealedTotal = record.rawTotal
+        r.revealedAt = now
+        all[day] = r
+        save(all)
+        return true
     }
 
 }
@@ -159,36 +177,45 @@ enum SelfReportReveal {
         return (rec.rawTruth, DisplayedTruth.resolve(raw: rec.rawTruth, previous: previous))
     }
 
-    /// "You: <rating> · Dashboard: <verdict>"; nil for skipped or unrated; "You: <rating>" until the
-    /// day's verdict is in the log.
-    static func line(report: DailySelfReport?, truths: (raw: ReadinessStatus, displayed: ReadinessStatus)?) -> String? {
-        guard let m = report?.morning, m != .skipped else { return nil }
-        guard let t = truths else { return "You: \(m.title)" }
-        return "You: \(m.title) · Dashboard: \(t.displayed.title)"
-    }
-
-    /// RED STUB: card line from captured values not built yet.
+    /// "You: <rating> · Dashboard: <verdict at reveal>"; nil for skipped or unrated; "You: <rating>" until a
+    /// verdict has been captured. Reads only the captured values, so it does not change during the day.
     static func line(report: DailySelfReport?) -> String? {
         guard let m = report?.morning, m != .skipped else { return nil }
-        return "You: \(m.title)"
+        guard let shown = report?.revealedDisplayed.flatMap(ReadinessStatus.init(rawValue:)) else { return "You: \(m.title)" }
+        return "You: \(m.title) · Dashboard: \(shown.title)"
     }
 
-    /// One DEBUG dump line per day.
+    /// One DEBUG dump line per day: the verdict captured at reveal and the latest record side by side. The
+    /// match label uses the captured verdict; a row with none falls back to the latest, marked unreliable.
     static func dumpLine(dateISO: String, report: DailySelfReport, log: [DailyVerdictRecord], calendar: Calendar = .current, sessions: String = "") -> String {
-        let truths = self.truths(for: dateISO, log: log)
+        let latest = self.truths(for: dateISO, log: log)
         let morning = report.morning
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = calendar.timeZone
+        f.dateFormat = "HH:mm"
         var rating = "rating=\(report.morningReadiness ?? "—")"
         if let at = report.ratedAt {
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.timeZone = calendar.timeZone
-            f.dateFormat = "HH:mm"
             let late = calendar.component(.hour, from: at) >= 12 ? " LATE" : ""
             rating += " (\(f.string(from: at))\(late))"
         }
-        let truthText = truths.map { "displayed=\($0.displayed.rawValue) raw=\($0.raw.rawValue)" } ?? "displayed=n/a raw=n/a"
+        let atReveal = report.revealedAt == nil ? nil : report.revealedDisplayed.flatMap(ReadinessStatus.init(rawValue:))
+        let atRevealText: String
+        if let shown = report.revealedDisplayed, let at = report.revealedAt {
+            atRevealText = "atReveal=[displayed=\(shown) raw=\(report.revealedRaw ?? "n/a")"
+                + " total=\(report.revealedTotal.map(String.init) ?? "n/a") at \(f.string(from: at))]"
+        } else {
+            atRevealText = "atReveal=n/a"
+        }
+        let latestTotal = log.first(where: { $0.dateISO == dateISO })?.rawTotal
+        let latestText = latest.map {
+            "latest=[displayed=\($0.displayed.rawValue) raw=\($0.raw.rawValue) total=\(latestTotal.map(String.init) ?? "n/a")]"
+        } ?? "latest=n/a"
+        let compared = atReveal ?? latest?.displayed
+        let unreliable = atReveal == nil && latest != nil ? " (latest, unreliable)" : ""
+        let truthText = "\(atRevealText) \(latestText)\(unreliable)"
         var direction = "n/a"
-        if let m = morning, let t = truths, let d = SelfReportMatch.direction(rating: m, displayed: t.displayed) {
+        if let m = morning, let shown = compared, let d = SelfReportMatch.direction(rating: m, displayed: shown) {
             switch d {
             case .match: direction = "match"
             case .dashboardHarsher: direction = "dashboard harsher"

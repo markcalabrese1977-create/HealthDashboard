@@ -1317,6 +1317,7 @@ final class HealthKitManager {
         case .hiking: return "Hiking"
         case .swimming: return "Swimming"
         case .yoga: return "Yoga"
+        case .mindAndBody: return "Mind & Body"   // raw value 29
         case .highIntensityIntervalTraining: return "HIIT"
         case .elliptical: return "Elliptical"
         case .rowing: return "Rowing"

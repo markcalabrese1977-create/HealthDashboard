@@ -235,11 +235,14 @@ final class SelfReportTests: XCTestCase {
     }
 
     func testRevealLineWording() {
-        let truths: (raw: ReadinessStatus, displayed: ReadinessStatus) = (.green, .yellow)
-        XCTAssertEqual(SelfReportReveal.line(report: rated(.ready), truths: truths), "You: Ready · Dashboard: \(ReadinessStatus.yellow.title)")
-        XCTAssertEqual(SelfReportReveal.line(report: rated(.holdBack), truths: nil), "You: Hold back")
-        XCTAssertNil(SelfReportReveal.line(report: rated(.skipped), truths: truths))
-        XCTAssertNil(SelfReportReveal.line(report: nil, truths: truths))
+        var r = rated(.ready)
+        r.revealedDisplayed = "yellow"; r.revealedRaw = "green"; r.revealedTotal = 1; r.revealedAt = Date()
+        XCTAssertEqual(SelfReportReveal.line(report: r), "You: Ready · Dashboard: \(ReadinessStatus.yellow.title)")
+        XCTAssertEqual(SelfReportReveal.line(report: rated(.holdBack)), "You: Hold back")
+        var skipped = rated(.skipped)
+        skipped.revealedDisplayed = "yellow"
+        XCTAssertNil(SelfReportReveal.line(report: skipped))
+        XCTAssertNil(SelfReportReveal.line(report: nil))
     }
 
     // MARK: dump
