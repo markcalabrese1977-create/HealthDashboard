@@ -48,6 +48,8 @@ final class RefreshPipeline {
         var todayRevealed: (Date) -> Bool = { _ in true }
         /// No run has happened yet this launch: flip the reveal state on the stored projection instead.
         var restampStoredProjection: (Bool) -> Void = { _ in }
+        /// Reveal-time capture (now, the day of the newest history point). RED STUB: not wired yet.
+        var captureReveal: (Date, String?) -> Void = { _, _ in }
 
         static let live = Dependencies(
             now: { Date() },

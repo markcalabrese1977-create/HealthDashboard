@@ -40,6 +40,12 @@ struct DailySelfReport: Codable, Equatable {
     var ratedAt: Date? = nil
     var sessionRating: String? = nil
     var sessionRatedAt: Date? = nil
+    /// The verdict at the moment it was first shown beside the rating (reveal time). Written once by
+    /// SelfReportStore.captureReveal; later rewrites of the day's verdict record never change these.
+    var revealedDisplayed: String? = nil
+    var revealedRaw: String? = nil
+    var revealedTotal: Int? = nil
+    var revealedAt: Date? = nil
 
     var morning: MorningReadiness? { morningReadiness.flatMap(MorningReadiness.init(rawValue:)) }
     var session: SessionRating? { sessionRating.flatMap(SessionRating.init(rawValue:)) }
@@ -135,6 +141,13 @@ enum SelfReportStore {
         return true
     }
 
+    /// RED STUB: reveal-time capture not built yet.
+    @discardableResult
+    static func captureReveal(now: Date = Date(), latestPointDayISO: String?, log: [DailyVerdictRecord],
+                              calendar: Calendar = .current) -> Bool {
+        false
+    }
+
 }
 
 enum SelfReportReveal {
@@ -152,6 +165,12 @@ enum SelfReportReveal {
         guard let m = report?.morning, m != .skipped else { return nil }
         guard let t = truths else { return "You: \(m.title)" }
         return "You: \(m.title) · Dashboard: \(t.displayed.title)"
+    }
+
+    /// RED STUB: card line from captured values not built yet.
+    static func line(report: DailySelfReport?) -> String? {
+        guard let m = report?.morning, m != .skipped else { return nil }
+        return "You: \(m.title)"
     }
 
     /// One DEBUG dump line per day.

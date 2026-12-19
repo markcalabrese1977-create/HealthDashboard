@@ -1,4 +1,5 @@
 import XCTest
+import HealthKit
 @testable import HealthDashboard
 
 /// S2: effort sample selection, the settle/re-query rule, pruning, background cache-only reads, the dump line,
@@ -255,5 +256,17 @@ final class WorkoutEffortCacheTests: XCTestCase {
         let line = SelfReportReveal.dumpLine(dateISO: "2026-12-07", report: r, log: [], sessions: "SESSIONS-TEXT")
         XCTAssertFalse(line.contains("session=strong"), line)
         XCTAssertTrue(line.contains("SESSIONS-TEXT"), line)
+    }
+
+    // MARK: workout type names (self-report dump)
+
+    func testActivityNames() {
+        XCTAssertEqual(HKWorkoutActivityType.mindAndBody.rawValue, 29)
+        XCTAssertEqual(HealthKitManager.activityName(HKWorkoutActivityType(rawValue: 29)!), "Mind & Body")   // owner confirmed
+        XCTAssertEqual(HealthKitManager.activityName(.traditionalStrengthTraining), "Traditional Strength Training")
+        XCTAssertEqual(HealthKitManager.activityName(.functionalStrengthTraining), "Functional Strength Training")
+        XCTAssertEqual(HealthKitManager.activityName(.yoga), "Yoga")
+        XCTAssertEqual(HealthKitManager.activityName(.highIntensityIntervalTraining), "HIIT")
+        XCTAssertEqual(HealthKitManager.activityName(.archery), "Activity \(HKWorkoutActivityType.archery.rawValue)")
     }
 }
