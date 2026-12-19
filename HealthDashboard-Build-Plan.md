@@ -13,14 +13,17 @@ Ordered.
 1. **R2 — score-path gate.** Gate: R2 start. Spec below.
 2. **R0b — make evaluate() pure.**
 3. **R4 — HRV smallest worthwhile change.** Gate: R4 start. Spec below.
-4. **L1 — VO2max calibration.** Gate: L1 merge. Spec below.
-5. **L4 — Apple Health Age:** show Apple's number only if HealthKit exposes it; never build against private symbols. Gate: L4.
-6. **L2 — Strength** (EP e1RM projection, same pattern as mechanicalLoad). Scope not specified.
-7. **L3 — DXA body composition** (surface the existing DXA code as a marker). Scope not specified.
-8. **S1 — self-rating gate (parallel, owner decision).** Morning "how ready do you feel" rating before the verdict is shown, plus a session rating; display and storage only. Gate: Self-report review.
-9. **S2 — session effort from Apple Effort + EP load (parallel, owner decision).** Built on s2-session-effort; display and storage only. Exit: on device, the 2026-12-05 Traditional Strength Training workout (2:16-3:09 PM) shows effort 6, source user, in the self-report dump.
+4. **L4 — Apple Health Age:** show Apple's number only if HealthKit exposes it; never build against private symbols. Gate: L4.
+5. **L2 — Strength** (EP e1RM projection, same pattern as mechanicalLoad). Scope not specified.
+6. **L3 — DXA body composition** (surface the existing DXA code as a marker). Scope not specified.
+7. **S1 — self-rating gate (parallel, owner decision).** Morning "how ready do you feel" rating before the verdict is shown, plus a session rating; display and storage only. Gate: Self-report review.
+8. **S2 — session effort from Apple Effort + EP load (parallel, owner decision).** Built on s2-session-effort; display and storage only. Exit: on device, the 2026-12-05 Traditional Strength Training workout (2:16-3:09 PM) shows effort 6, source user, in the self-report dump.
 
 Track L rule: independent markers, no fusion score; do not replicate Apple's Longevity tab.
+
+Parked:
+
+- **L1 — VO2max calibration.** Parked 2026-12-19. Capture slice is code-complete on feature/vo2max-capture and test/vo2max-on-main (both pushed), unverified on device. Revive when: the owner wants calibrated VO2max, or Apple exposes Health Age and a comparison is worth having. On revival: rebase onto main, then one strap-paired capture with stored HR checked against the Watch.
 
 ## Gates
 
@@ -31,7 +34,6 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 | R2 start | R2 | R1 exit gate met | 2026-12-27 |
 | R2 start prerequisite | R2 | a deliberate engine-level fixture at each score cutoff and for the load term; mutation table (full suite) clean | 2026-12-27 |
 | R4 start | R4 | R2 exit gate met | 2027-01-15 |
-| L1 merge | L1 | one strap-paired capture verified, else park | 2026-12-20 |
 | L4 | L4 | iOS 27.3 SDK installed | 2027-01-15 |
 | S3 live review | — | compare signalScores.sleepEff (old rule) with verdicts and morning ratings; review illnessFloor days against owner labels | 2027-01-17 |
 | Shadow verdict | — | Decisions entry: adopt or remove | 2027-01-15 |
@@ -86,6 +88,7 @@ Track L rule: independent markers, no fusion score; do not replicate Apple's Lon
 
 ## Decisions
 
+- 2026-12-19 L1 parked at owner's direction; branches kept, worktree removed.
 - 2026-12-10 workout-hr-cache device check passed 2026-12-10: TRIMP identical on 12/09, overnight background runs 0.3-2.7 s, max of last 50 refreshes 4.2 s, no expiries.
 - 2026-12-10 Stack merged to main in one step: every change ran on device between 12/06 and 12/10. Gates "Stack to main" and "evaluate() purity" closed by this merge (their exits are met).
 - 2026-12-10 Merged branches and their worktrees removed after the stack merge.
