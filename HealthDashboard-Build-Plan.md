@@ -37,7 +37,7 @@ Parked:
 | L4 | L4 | iOS 27.3 SDK installed | 2027-01-15 |
 | S3 live review | — | compare signalScores.sleepEff (old rule) with verdicts and morning ratings; review illnessFloor days against owner labels | 2027-01-17 |
 | Shadow verdict | — | Decisions entry: adopt or remove | 2027-01-15 |
-| Self-report review | — | 30 rated mornings; decide whether the rating becomes a corroborator | 2027-01-17 |
+| Self-report review | — | 30 rated mornings; decide whether the rating becomes a corroborator. Only rows with captured reveal-time values count, from the day reveal-time capture ships | 2027-01-17 |
 
 ## Follow-ups
 
@@ -81,6 +81,8 @@ Parked:
 - F-51 [unassigned] Card copy: 'Recovery signals are aligned' and 'Some signals are mixed' appear in the same explanation when HRV is the only negative.
 - F-52 [R4] HRV driver reads 'within normal range' while scoring -1 (12/09: -8.4%).
 - F-53 [R4] 12/10: HRV +30.6% scored +2 on a morning the owner rated hold back; review the positive HRV bands.
+- F-54 [unassigned] Load term scores date D from D's own workouts, so D's verdict changes after training and the next morning sees none of it. Confirm by reading ReadinessEngine.swift:335–370, then decide. No engine change now.
+- F-55 [unassigned] M2 survivor: captureReveal has no test pinning the morning-entry condition (SelfReport.swift:155). Add one next time the file is touched.
 - F-42 [unassigned] Big temp spikes cluster on partial-mask nights (10 of 13); myAir data is not available to the app, so no automatic input.
 - F-43 [unassigned] Watch sleep exceeds mask-on time by 2+ h on 40% of nights. Owner confirmed 2026-12-07: this is real unmasked sleep, mostly weekends. No app input planned; R1 covers the wrist-temp side effect.
 - F-44 [unassigned] SpO2 daily value mixes daytime and overnight readings; consider sleep-window only.
@@ -88,6 +90,7 @@ Parked:
 
 ## Decisions
 
+- 2026-12-19 Self-report compares the rating with the verdict captured at reveal (write-once on the day's self-report), not the latest log record: the log keeps only the last write per day, and 12/12, 12/13 and 12/14 were rewritten from green to yellow after the rating. Card line reads the captured values; the verdict card still shows the current verdict.
 - 2026-12-19 L1 parked at owner's direction; branches kept, worktree removed.
 - 2026-12-10 workout-hr-cache device check passed 2026-12-10: TRIMP identical on 12/09, overnight background runs 0.3-2.7 s, max of last 50 refreshes 4.2 s, no expiries.
 - 2026-12-10 Stack merged to main in one step: every change ran on device between 12/06 and 12/10. Gates "Stack to main" and "evaluate() purity" closed by this merge (their exits are met).
@@ -156,7 +159,7 @@ Verbatim from the previous plan (R1 also carries the pin-test line from r3-fixed
 - Delete the dead −2/−3 branches (line 144 clamps all negatives to −1).
 - Exit gate: HRV series identity documented; SWC threshold reproduces the intended 11/16 outcome (−6.8% on a ~23.6 ms baseline does not score unless it clears 0.5 × SD).
 
-### L1 — VO2max calibration (FIRST)
+### L1 — VO2max calibration (parked 2026-12-19)
 
 Purpose: validate the input that feeds Apple's Health Age. Branches: `feature/vo2max-capture` (`a3812c4`) and `test/vo2max-on-main` (`bdcf44a`, `a3812c4` plus merges of `main`); both pushed 2026-11-16, unmerged. `test/vo2max-on-main` supersedes `feature/vo2max-capture` (same capture commit plus merges of `main`); work and merge from it. Sequence:
 
