@@ -1389,9 +1389,13 @@ enum SharedStore {
         return decoded
     }
 
-    /// RED STUB (F-54): one-line note on when a logged total stopped including the load term.
+    /// F-54: one-line note on when a logged total stopped including the load term (the first record with
+    /// signalScores.loadScored == false). `field` names the value the note is about (rawTotal, revealedTotal).
     static func loadScoringNote(field: String, log: [DailyVerdictRecord]) -> String {
-        ""
+        guard let first = log.filter({ $0.signalScores?.loadScored == false }).map(\.dateISO).min() else {
+            return "Note: every \(field) so far includes the load term (no day logged under F-54 yet)."
+        }
+        return "Note: \(field) excludes the load term from \(first) (F-54); earlier days include it."
     }
 
     /// One dump line for a verdict-log record. Pure: formatting only, no stored state touched.
@@ -1419,7 +1423,9 @@ enum SharedStore {
         if let c = e.tempCorroborated { r1.append("temp corr=\(c)") }
         if let p = e.preR1RawTruth { r1.append("preR1=\(p.rawValue)") }
         let r1Str = (r1.isEmpty ? "" : " | " + r1.joined(separator: " ")) + (e.illnessFloor == true ? " | floor" : "")
-        return "  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)] | \(scoresStr)\(r1Str)"
+        // F-54: the old rule's verdict and total beside the live values (only on records that carry them).
+        let oldRule = e.oldRuleTruth.map { t in " | oldRule=\(t.rawValue)/\(e.oldRuleTotal.map(String.init) ?? "n/a")" } ?? ""
+        return "  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)] | \(scoresStr)\(r1Str)\(oldRule)"
     }
 
     /// Prints a human-readable summary of the persisted verdict log to the console.
@@ -2007,7 +2013,7 @@ enum VerdictWriteHistory {
         last.dateISO == new.dateISO && last.rawTruth == new.rawTruth
             && last.rawRecoveryTruth == new.rawRecoveryTruth && last.flags == new.flags
             && last.recovery == new.recovery && last.total == new.total
-            && last.pain == new.pain && last.sick == new.sick
+            && last.pain == new.pain && last.sick == new.sick && last.loadMod == new.loadMod
     }
 
     /// Appends only when the entry differs from the last history entry FOR THE SAME DATE; otherwise unchanged.
@@ -2037,7 +2043,7 @@ enum VerdictWriteHistory {
             date: date, dateISO: record.dateISO,
             rawTruth: record.rawTruth.rawValue, rawRecoveryTruth: record.rawRecoveryTruth.rawValue,
             flags: flags, recovery: record.rawRecovery, total: record.rawTotal,
-            pain: pain, sick: record.sick)
+            pain: pain, sick: record.sick, loadMod: record.signalScores?.loadMod)
     }
 
     /// `2026-12-04 06:49:12 EST | 2026-12-04 | raw=green recoveryTruth=green | recovery=-1 total=-1 | [—] | manual pain=0 sick=false`
@@ -2047,7 +2053,7 @@ enum VerdictWriteHistory {
         f.timeZone = timeZone
         f.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
         return "  \(f.string(from: e.date)) | \(e.dateISO) | raw=\(e.rawTruth) recoveryTruth=\(e.rawRecoveryTruth)"
-            + " | recovery=\(e.recovery.map(String.init) ?? "nil") total=\(e.total)"
+            + " | recovery=\(e.recovery.map(String.init) ?? "nil") total=\(e.total) load=\(e.loadMod.map(String.init) ?? "n/a")"
             + " | [\(e.flags.isEmpty ? "—" : e.flags.joined(separator: ","))]"
             + " | manual pain=\(e.pain) sick=\(e.sick)"
     }

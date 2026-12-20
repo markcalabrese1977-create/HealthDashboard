@@ -91,7 +91,7 @@ enum R1Replay {
         let forceRed = cc >= ReadinessTuning.forceRedClusters
             || (i.sick && (i.hrvDown10 || i.rhrUp3 || i.tempUp03 || i.sleepShort1 || i.rrUp10))
             || (i.pain >= ReadinessTuning.painForceRedMinLevel && i.recovery <= ReadinessTuning.painForceRedRecoveryMax)
-        let total = i.recovery + i.loadMod
+        let total = i.recovery   // F-54: loadMod is logged but not in the verdict
         var v: ReadinessStatus
         if total <= ReadinessTuning.redTotalCutoff { v = .red }
         else if cc >= ReadinessTuning.forceYellowClusters || total <= ReadinessTuning.yellowTotalCutoff { v = .yellow }
@@ -119,7 +119,7 @@ enum R1Replay {
     static func pushAllowed(_ i: Inputs, verdict: ReadinessStatus, ignoringTemp: Bool) -> Bool {
         verdict == .green
             && !i.hrvDown10 && !i.rhrUp3 && (ignoringTemp || !i.tempUp03) && !i.rrUp10
-            && i.pain <= ReadinessTuning.pushMaxPain && !i.sick && i.loadMod >= ReadinessTuning.pushMinLoadMod
+            && i.pain <= ReadinessTuning.pushMaxPain && !i.sick
     }
 
     private static let isoFormatter: DateFormatter = {

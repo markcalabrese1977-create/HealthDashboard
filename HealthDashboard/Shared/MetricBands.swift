@@ -1,7 +1,9 @@
 import Foundation
 
 // The engine's scoring bands, mirrored for display. Tone ("does the engine award or deduct points for
-// this reading?") and chart minimum span both come from this one table. ReadinessEngine.evaluate() is
+// this reading?") and chart minimum span both come from this one table. Training Load is the exception
+// since F-54: the engine still scores it (loadMod) but that score no longer enters the verdict, so its
+// tone says "above your usual load", not "costs readiness points". ReadinessEngine.evaluate() is
 // not modified or called from here; MetricToneTests drives the real engine across every boundary so a
 // change to a band there fails a test here.
 //

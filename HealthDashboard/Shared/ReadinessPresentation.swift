@@ -21,8 +21,12 @@ enum ActivityLoadLine {
     static let farAboveUsualLoadMod = -4
     static let colourSentence = "This doesn't change today's colour."
 
-    /// RED STUB.
-    static func text(loadMod: Int?) -> String? { nil }
+    /// nil at 0 or unknown; otherwise one level and the colour sentence.
+    static func text(loadMod: Int?) -> String? {
+        guard let m = loadMod, m <= aboveUsualLoadMod else { return nil }
+        let level = m <= farAboveUsualLoadMod ? "far above" : (m <= wellAboveUsualLoadMod ? "well above" : "above")
+        return "Activity so far today: \(level) your usual. \(colourSentence)"
+    }
 }
 
 enum ReadinessMessageState {
@@ -278,7 +282,8 @@ extension ReadinessResult {
             explanation: baseExplanation + confidenceModifier,
             confidenceLine: confidenceLine,
             driverLine: driverLine,
-            guidanceButtonTitle: guidanceButtonTitle
+            guidanceButtonTitle: guidanceButtonTitle,
+            trainingLine: ActivityLoadLine.text(loadMod: loadMod)
         )
     }
 

@@ -19,6 +19,7 @@ extension SharedStore {
         let days = Set(reports.keys).union(workoutsByDay.keys).union(loads.keys).sorted()
         print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         print("🪞 SELF-REPORT LOG — rated=\(reports.count) days=\(days.count) cachedWorkouts=\(effort.entries.count)")
+        print(loadScoringNote(field: "revealedTotal", log: log))   // F-54: revealedTotal changes meaning from that day
         for day in days {
             let sessions = WorkoutEffortDump.text(workouts: workoutsByDay[day] ?? [],
                                                   load: DayLoadContext.compute(dayISO: day, loads: loads))

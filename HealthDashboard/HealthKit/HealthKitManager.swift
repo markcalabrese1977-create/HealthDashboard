@@ -636,6 +636,7 @@ final class HealthKitManager {
         #if DEBUG
         // Blocker-2 readout: composite(D) vs logged readiness(D+1) over matured days.
         print(SleepCompositeValidator.run().summary)
+        print(SharedStore.loadScoringNote(field: "rawTotal", log: SharedStore.loadVerdictLog()))   // F-54
         #endif
 
         // Cache the newest night's raw segments for transient sleep-quality scoring.
