@@ -5,24 +5,27 @@ import CryptoKit
 /// R3 changed only `sleepDelta` in the parity goldens (hand-edited, not regenerated).
 /// S3 B then retired the efficiency score: one fixture, green_missing_signals, lost its Sleep Efficiency
 /// driver and "Sleep quality ↓" flag, and rawRecovery/rawTotal/totalScore went -1 to 0 (hand-edited).
-/// Both edits are in main as of the 2026-12-10 stack merge. This pins the parity golden as of that merge:
-/// it fails if any golden line other than `sleepDelta` changes. The hash is a literal, not a live comparison
-/// with a branch; a deliberate golden change updates it in the same commit, with the reason in the plan.
+/// Both edits are in main as of the 2026-12-10 stack merge. F-54 (2026-12-20, load out of the verdict) then
+/// changed exactly two fixtures, yellow_load_only and red_load_recovery_green (rawTotal, rawTruth, action,
+/// actionTitle, actionMessage, totalScore; truth too on the red one), hand-edited to the engine's output.
+/// This pins the parity golden as of F-54: it fails if any golden line other than `sleepDelta` changes. The
+/// hash is a literal, not a live comparison with a branch; a deliberate golden change updates it in the same
+/// commit, with the reason in the plan.
 final class ReadinessParityGoldenGuardTests: XCTestCase {
 
-    /// SHA-256 of the golden JSON text with every `"sleepDelta": …` line removed, as of the 2026-12-10 stack
-    /// merge (includes the S3 B green_missing_signals edit above).
-    private let stackMergeHashWithoutSleepDelta =
-        "56f1bbeba60597e4ac0760b69d218da0d688bb2c309a77bcfd8b7f6389ab601b"
+    /// SHA-256 of the golden JSON text with every `"sleepDelta": …` line removed, as of F-54 on 2026-12-20
+    /// (includes the S3 B edit and the two F-54 fixtures above). Before F-54: 56f1bbeb….
+    private let f54HashWithoutSleepDelta =
+        "bcffedce3770b22a5c2af7f611153dc642a745aec9a1caa56f3022d351d8766f"
 
-    func testGoldenWithoutSleepDeltaMatchesThe20261210StackMergePin() throws {
+    func testGoldenWithoutSleepDeltaMatchesThe20261220F54Pin() throws {
         let stripped = ReadinessParityGolden.json
             .split(separator: "\n", omittingEmptySubsequences: false)
             .filter { !$0.contains("\"sleepDelta\":") }
             .joined(separator: "\n")
         let hash = SHA256.hash(data: Data(stripped.utf8)).map { String(format: "%02x", $0) }.joined()
-        XCTAssertEqual(hash, stackMergeHashWithoutSleepDelta,
-                       "A golden key other than sleepDelta changed since the 2026-12-10 stack merge — do not regenerate goldens")
+        XCTAssertEqual(hash, f54HashWithoutSleepDelta,
+                       "A golden key other than sleepDelta changed since F-54 (2026-12-20) — do not regenerate goldens")
     }
 
     func testSleepDeltaGoldensAreSleepMinusFixedNeed() throws {

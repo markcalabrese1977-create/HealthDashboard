@@ -170,10 +170,15 @@ final class ReadinessParityTests: XCTestCase {
         XCTAssertEqual(record("green_neutral", "rawTruth"), "green")
         XCTAssertEqual(record("yellow_cluster", "rawTruth"), "yellow")
         XCTAssertEqual(record("red_recovery_cluster", "rawTruth"), "red")
-        // The load-caused red: red verdict, recovery-only verdict green.
-        XCTAssertEqual(record("red_load_recovery_green", "rawTruth"), "red")
+        // F-54: the old load-caused red is now green; the old rule's red is kept in oldRuleTruth (not in the
+        // golden, which predates the field: asserted from a live run).
+        XCTAssertEqual(record("red_load_recovery_green", "rawTruth"), "green")
         XCTAssertEqual(record("red_load_recovery_green", "rawRecoveryTruth"), "green")
-        XCTAssertEqual(result("red_load_recovery_green", "action"), "red")
+        XCTAssertEqual(result("red_load_recovery_green", "action"), "green")
+        let redLoad = try XCTUnwrap(Self.fixtures.first { $0.name == "red_load_recovery_green" })
+        let live = try XCTUnwrap(try Self.run(redLoad)["record"] as? [String: Any])
+        XCTAssertEqual(live["rawTruth"] as? String, "green")
+        XCTAssertEqual(live["oldRuleTruth"] as? String, "red")
         XCTAssertGreaterThanOrEqual(Self.fixtures.count, 6)
     }
 
@@ -192,6 +197,9 @@ final class ReadinessParityTests: XCTestCase {
             // R1 fields added after the golden; asserted in TempCorroborationTests.
             gotRecord.removeValue(forKey: "tempCorroborated")
             gotRecord.removeValue(forKey: "preR1RawTruth")
+            // F-54 old-rule fields added after the golden; asserted in MorningOnlyVerdictTests.
+            gotRecord.removeValue(forKey: "oldRuleTotal")
+            gotRecord.removeValue(forKey: "oldRuleTruth")
             XCTAssertEqual(gotRecord as NSDictionary,
                            try XCTUnwrap(want["record"] as? NSDictionary),
                            "\(f.name): DailyVerdictRecord drifted from main golden")
@@ -201,6 +209,7 @@ final class ReadinessParityTests: XCTestCase {
             got.removeValue(forKey: "rawRecoveryTruth")
             got.removeValue(forKey: "tempCorroborated")           // R1; asserted in TempCorroborationTests
             got.removeValue(forKey: "canPushKeyLiftWithoutLoad")   // added after the golden; asserted in CanPushWithoutLoadTests
+            got.removeValue(forKey: "loadMod")                     // F-54; asserted in MorningOnlyVerdictTests
             // Baselines added after the golden (R0 commit 2); asserted in ReadinessBaselinesTests.
             for k in ["rhrBase", "hrvBase", "sleepTarget", "tempBase", "rrBase", "spo2Base", "trimpBase"] {
                 got.removeValue(forKey: k)

@@ -319,6 +319,13 @@ DashboardCard(
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
 
+                            // F-54: today's activity in words. Never changes the verdict colour; card only.
+                            if let trainingLine = readinessPresentation.trainingLine {
+                                Text(trainingLine)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+
                             Text(readinessPresentation.confidenceLine)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)

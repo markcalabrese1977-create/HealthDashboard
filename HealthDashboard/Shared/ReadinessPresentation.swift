@@ -7,6 +7,26 @@ struct ReadinessPresentation: Equatable {
     let confidenceLine: String
     let driverLine: String
     let guidanceButtonTitle: String
+    /// F-54: today's activity load in words; nil at loadMod 0 or unknown. Card only (not the widget or Watch).
+    var trainingLine: String? = nil
+}
+
+/// F-54: the card's activity line. loadMod no longer changes the verdict; this says it in words.
+enum ActivityLoadLine {
+    /// loadMod at or below this shows "above your usual".
+    static let aboveUsualLoadMod = -1
+    /// loadMod at or below this shows "well above your usual".
+    static let wellAboveUsualLoadMod = -2
+    /// loadMod at or below this shows "far above your usual".
+    static let farAboveUsualLoadMod = -4
+    static let colourSentence = "This doesn't change today's colour."
+
+    /// nil at 0 or unknown; otherwise one level and the colour sentence.
+    static func text(loadMod: Int?) -> String? {
+        guard let m = loadMod, m <= aboveUsualLoadMod else { return nil }
+        let level = m <= farAboveUsualLoadMod ? "far above" : (m <= wellAboveUsualLoadMod ? "well above" : "above")
+        return "Activity so far today: \(level) your usual. \(colourSentence)"
+    }
 }
 
 enum ReadinessMessageState {
@@ -262,7 +282,8 @@ extension ReadinessResult {
             explanation: baseExplanation + confidenceModifier,
             confidenceLine: confidenceLine,
             driverLine: driverLine,
-            guidanceButtonTitle: guidanceButtonTitle
+            guidanceButtonTitle: guidanceButtonTitle,
+            trainingLine: ActivityLoadLine.text(loadMod: loadMod)
         )
     }
 

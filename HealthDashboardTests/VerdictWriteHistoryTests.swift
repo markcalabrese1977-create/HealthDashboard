@@ -28,11 +28,11 @@ final class VerdictWriteHistoryTests: XCTestCase {
         let utc = TimeZone(identifier: "UTC")!
         let none = VerdictWriteHistory.entry(for: record(), pain: 0, at: Date(timeIntervalSince1970: 0))
         XCTAssertEqual(VerdictWriteHistory.line(none, timeZone: utc),
-                       "  1970-01-01 00:00:00 GMT | 2026-12-04 | raw=green recoveryTruth=green | recovery=-1 total=-1 | [—] | manual pain=0 sick=false")
+                       "  1970-01-01 00:00:00 GMT | 2026-12-04 | raw=green recoveryTruth=green | recovery=-1 total=-1 load=n/a | [—] | manual pain=0 sick=false")
         let some = VerdictWriteHistory.entry(for: record(truth: .yellow, recovery: nil, total: -5, sick: true, hrvDown10: true),
                                              pain: 2, at: Date(timeIntervalSince1970: 0))
         XCTAssertEqual(VerdictWriteHistory.line(some, timeZone: utc),
-                       "  1970-01-01 00:00:00 GMT | 2026-12-04 | raw=yellow recoveryTruth=green | recovery=nil total=-5 | [hrvDown10,sick] | manual pain=2 sick=true")
+                       "  1970-01-01 00:00:00 GMT | 2026-12-04 | raw=yellow recoveryTruth=green | recovery=nil total=-5 load=n/a | [hrvDown10,sick] | manual pain=2 sick=true")
     }
 
     func testAppendKeepsOrderAndTheNewest200() {

@@ -4,7 +4,8 @@ Live plan only. History: HealthDashboard-Build-Plan-Archive.md. Git facts: run s
 
 ## Now
 
-- **Collect mornings:** ratings, verdicts and old-rule values, until the R1 live review. Exit: the R1 live review (gate below) runs on the collected days.
+- **F-54 — morning-only verdict (owner decision 2026-12-20).** The load term leaves the verdict (rawTruth, action, push, preR1RawTruth); loadMod is still logged beside the old rule's total and verdict, and the card says today's activity in words. Exit: reviewed, merged and installed; the F-54 review gate below then decides keep or revert.
+- **Collect mornings (alongside):** ratings, verdicts and old-rule values, until the R1 live review. Exit: the R1 live review (gate below) runs on the collected days.
 
 ## Next
 
@@ -32,10 +33,11 @@ Parked:
 | R1 start | R1 | R0 device-checked on the install branch | 2026-12-20 |
 | R1 live review | R2 | compare preR1RawTruth with live verdicts against owner labels | 2026-12-27 |
 | R2 start | R2 | R1 exit gate met | 2026-12-27 |
-| R2 start prerequisite | R2 | a deliberate engine-level fixture at each score cutoff and for the load term; mutation table (full suite) clean | 2026-12-27 |
+| R2 start prerequisite | R2 | a deliberate engine-level fixture at each score cutoff; mutation table (full suite) clean | 2026-12-27 |
 | R4 start | R4 | R2 exit gate met | 2027-01-15 |
 | L4 | L4 | iOS 27.3 SDK installed | 2027-01-15 |
 | S3 live review | — | compare signalScores.sleepEff (old rule) with verdicts and morning ratings; review illnessFloor days against owner labels | 2027-01-17 |
+| F-54 review | — | compare oldRuleTruth with live verdicts and captured-reveal ratings; keep or revert | 2027-01-17 |
 | Shadow verdict | — | Decisions entry: adopt or remove | 2027-01-15 |
 | Self-report review | — | 30 rated mornings; decide whether the rating becomes a corroborator. Only rows with captured reveal-time values count, from the day reveal-time capture ships | 2027-01-17 |
 
@@ -81,8 +83,10 @@ Parked:
 - F-51 [unassigned] Card copy: 'Recovery signals are aligned' and 'Some signals are mixed' appear in the same explanation when HRV is the only negative.
 - F-52 [R4] HRV driver reads 'within normal range' while scoring -1 (12/09: -8.4%).
 - F-53 [R4] 12/10: HRV +30.6% scored +2 on a morning the owner rated hold back; review the positive HRV bands.
-- F-54 [unassigned] Load term scores date D from D's own workouts, so D's verdict changes after training and the next morning sees none of it. Confirm by reading ReadinessEngine.swift:335–370, then decide. No engine change now.
 - F-55 [unassigned] M2 survivor: captureReveal has no test pinning the morning-entry condition (SelfReport.swift:155). Add one next time the file is touched.
+- F-56 [F-54] Delete what F-54 made unreachable from the engine: the four load card states (yellowLoad, yellowLoadMinorDrivers, redLoad, greenNoPushLoad), their copy, and ReadinessResult.canPushKeyLiftWithoutLoad (now equal to canPushKeyLift). Kept one round so results cached before F-54 still render.
+- F-57 [unassigned] Workout-effort cache entries stored before the Mind & Body name still read "Activity 29"; rename on read or re-query.
+- F-58 [unassigned] M4 and M11 test gaps from the F-54 mutation table: oldRuleTruth on an illness-floor day with load (ReadinessEngine.swift:483), and R1Replay push under load (R1Replay.swift:122). Red-first tests next time either file is touched.
 - F-42 [unassigned] Big temp spikes cluster on partial-mask nights (10 of 13); myAir data is not available to the app, so no automatic input.
 - F-43 [unassigned] Watch sleep exceeds mask-on time by 2+ h on 40% of nights. Owner confirmed 2026-12-07: this is real unmasked sleep, mostly weekends. No app input planned; R1 covers the wrist-temp side effect.
 - F-44 [unassigned] SpO2 daily value mixes daytime and overnight readings; consider sleep-window only.
@@ -90,6 +94,8 @@ Parked:
 
 ## Decisions
 
+- 2026-12-20 F-54: owner chose the morning-only verdict. The load term is out of rawTruth (now the recovery-only verdict), action, canPushKeyLift and preR1RawTruth; total = recoveryScore (rawTotal, totalScore). loadMod is still computed and logged, with oldRuleTotal / oldRuleTruth and signalScores.loadScored = false; ReadinessResult and the write history carry loadMod. pushMinLoadMod deleted. The hold gate's load-origin branch, DisplayedTruth and ShadowVerdict are unchanged. Card: one activity line, no widget or Watch line. Goldens changed: yellow_load_only and red_load_recovery_green only (hand-edited to the engine output); guard pin bcffedce. Red tests 2a97917.
+- 2026-12-20 R2 start prerequisite amended: "and for the load term" removed, since load no longer enters the score.
 - 2026-12-19 Self-report compares the rating with the verdict captured at reveal (write-once on the day's self-report), not the latest log record: the log keeps only the last write per day, and 12/12, 12/13 and 12/14 were rewritten from green to yellow after the rating. Card line reads the captured values; the verdict card still shows the current verdict.
 - 2026-12-19 L1 parked at owner's direction; branches kept, worktree removed.
 - 2026-12-10 workout-hr-cache device check passed 2026-12-10: TRIMP identical on 12/09, overnight background runs 0.3-2.7 s, max of last 50 refreshes 4.2 s, no expiries.

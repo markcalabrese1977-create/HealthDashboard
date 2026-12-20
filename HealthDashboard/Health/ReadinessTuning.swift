@@ -94,7 +94,6 @@ enum ReadinessTuning {
 
     // MARK: Push permission
     static let pushMaxPain = 2
-    static let pushMinLoadMod = -1
 
     // MARK: Output sizing
     static let maxFlags = 6
