@@ -418,6 +418,9 @@ struct SignalScores: Codable, Equatable {
     /// S3: false once sleepEff stopped entering rawRecovery (sleepEff then holds the score the OLD rule would
     /// have given, logged for review). nil = a record written before S3, where sleepEff was scored.
     var effScored: Bool? = nil
+    /// F-54: false once loadMod stopped entering the verdict (loadMod is still computed and logged; the record's
+    /// oldRuleTotal / oldRuleTruth hold what the old rule would have given). nil = written before F-54, load scored.
+    var loadScored: Bool? = nil
 }
 
 struct DailyVerdictRecord: Codable, Equatable {
@@ -465,6 +468,12 @@ struct DailyVerdictRecord: Codable, Equatable {
     // yellow or red; true = the floor changed the raw verdict from green to yellow. preR1RawTruth is never floored.
     let illnessFloor: Bool?
 
+    // F-54 (additive, optional, forward-only): the total and raw verdict the OLD rule would have given, with
+    // loadMod in the score (recovery + loadMod, through the same verdictFor and the same illness floor).
+    // nil = written before F-54, when rawTotal and rawTruth were themselves the old rule.
+    let oldRuleTotal: Int?
+    let oldRuleTruth: ReadinessStatus?
+
     init(
         dateISO: String,
         rawTotal: Int,
@@ -483,7 +492,9 @@ struct DailyVerdictRecord: Codable, Equatable {
         signalScores: SignalScores? = nil,
         tempCorroborated: Bool? = nil,
         preR1RawTruth: ReadinessStatus? = nil,
-        illnessFloor: Bool? = nil
+        illnessFloor: Bool? = nil,
+        oldRuleTotal: Int? = nil,
+        oldRuleTruth: ReadinessStatus? = nil
     ) {
         self.dateISO = dateISO
         self.rawTotal = rawTotal
@@ -503,6 +514,8 @@ struct DailyVerdictRecord: Codable, Equatable {
         self.tempCorroborated = tempCorroborated
         self.preR1RawTruth = preR1RawTruth
         self.illnessFloor = illnessFloor
+        self.oldRuleTotal = oldRuleTotal
+        self.oldRuleTruth = oldRuleTruth
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -512,6 +525,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         case signalScores
         case tempCorroborated, preR1RawTruth
         case illnessFloor
+        case oldRuleTotal, oldRuleTruth
     }
 
     init(from decoder: Decoder) throws {
@@ -537,6 +551,8 @@ struct DailyVerdictRecord: Codable, Equatable {
         tempCorroborated = try c.decodeIfPresent(Bool.self, forKey: .tempCorroborated)
         preR1RawTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .preR1RawTruth)
         illnessFloor = try c.decodeIfPresent(Bool.self, forKey: .illnessFloor)
+        oldRuleTotal = try c.decodeIfPresent(Int.self, forKey: .oldRuleTotal)
+        oldRuleTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .oldRuleTruth)
     }
 }
 
@@ -733,6 +749,10 @@ struct ReadinessResult: Codable, Equatable {
     // (temp scored 0, not counted); nil = no raw temp signal, or encoded before this field existed.
     // Display-only: the temp tile uses it for tone.
     var tempCorroborated: Bool? = nil
+
+    // F-54: the load term, still computed but no longer in the verdict. Display-only: drives the card's
+    // activity line. nil = encoded before this field existed, or `.empty`.
+    var loadMod: Int? = nil
 }
 extension ReadinessResult {
     /// Inert placeholder shown only for the instant between view creation and the
@@ -1369,6 +1389,11 @@ enum SharedStore {
         return decoded
     }
 
+    /// RED STUB (F-54): one-line note on when a logged total stopped including the load term.
+    static func loadScoringNote(field: String, log: [DailyVerdictRecord]) -> String {
+        ""
+    }
+
     /// One dump line for a verdict-log record. Pure: formatting only, no stored state touched.
     static func verdictLogLine(_ e: DailyVerdictRecord) -> String {
         var flags: [String] = []
@@ -1964,6 +1989,8 @@ struct VerdictWriteEntry: Codable, Equatable {
     let pain: Int
     /// The `sick` the evaluation ran with (the record's own flag).
     let sick: Bool
+    /// F-54: the day's load term (the record's signalScores.loadMod). Not in `total` from F-54 on. nil = older entry.
+    var loadMod: Int? = nil
 }
 
 enum VerdictWriteHistory {
