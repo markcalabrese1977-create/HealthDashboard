@@ -6,6 +6,8 @@ Live plan only. History: HealthDashboard-Build-Plan-Archive.md. Git facts: run s
 
 - **F-54 — morning-only verdict (owner decision 2026-12-20).** The load term leaves the verdict (rawTruth, action, push, preR1RawTruth); loadMod is still logged beside the old rule's total and verdict, and the card says today's activity in words. Exit: reviewed, merged and installed; the F-54 review gate below then decides keep or revert.
 - **Collect mornings (alongside):** ratings, verdicts and old-rule values, until the R1 live review. Exit: the R1 live review (gate below) runs on the collected days.
+  - Done: F-59 settled morning verdict (last record written before 11:00, stored once at the first write at or after it); the match label uses it, the card line names a change since rating.
+  - Done: F-60 floor copy on the card (yellowIllnessFloor state for a floored green-score day).
 
 ## Next
 
@@ -30,8 +32,7 @@ Parked:
 
 | Gate | Blocks | Exit criterion | Review by |
 |---|---|---|---|
-| R1 start | R1 | R0 device-checked on the install branch | 2026-12-20 |
-| R1 live review | R2 | compare preR1RawTruth with live verdicts against owner labels | 2026-12-27 |
+| R1 live review | R2 | compare preR1RawTruth with live verdicts against owner labels. preR1 applies the illness floor from 2026-12-23 (preR1Floored); 12/23 logged preR1=green before the fix and reads as yellow | 2026-12-27 |
 | R2 start | R2 | R1 exit gate met | 2026-12-27 |
 | R2 start prerequisite | R2 | a deliberate engine-level fixture at each score cutoff; mutation table (full suite) clean | 2026-12-27 |
 | R4 start | R4 | R2 exit gate met | 2027-01-15 |
@@ -60,7 +61,7 @@ Parked:
 - F-15 [unassigned] Waist "4w Δ" baseline has no upper age bound.
 - F-16 [unassigned] Weight polarity is hard-coded "lower is better"; owner to confirm direction.
 - F-17 [unassigned] persistManual stamps snapshot.updatedAt with no fetch (Inferred, not run).
-- F-18 [unassigned] Hysteresis hold says "Held from yesterday" on first run with no record.
+- F-18 [unassigned] Hysteresis hold says "Held from yesterday" on first run with no record. A day with no verdict record is treated as a hold, so the next green morning shows yellow with push off (ReadinessEngine.swift:582–588, SharedHealthSnapshot.swift:571). Intended for first run only; a mid-history gap was never decided. Owner leans toward no hold when yesterday is missing. Decide and fix with the label.
 - F-19 [unassigned] Weekly card: replace the .empty equality check in WeeklyVerdictInput.todayTruth.
 - F-20 [unassigned] A refresh after midnight on thin overnight data counts as a current verdict.
 - F-21 [unassigned] Watch complication has no verdict day or staleness state.
@@ -94,6 +95,8 @@ Parked:
 
 ## Decisions
 
+- 2026-12-23 F-59, F-60 and the preR1 floor built at owner's direction. Settled morning verdict: the day's last verdict record written before SelfReportSettleRule.cutoffHour (11), stored write-once on DailySelfReport by the first stored verdict-log write at or after it (VerdictLogWriteHook, installed by the app, not under XCTest); no record before the cutoff stores settledAt alone (label "no settle"). The dump label uses settled ("pending" before it); captureReveal timing unchanged. preR1RawTruth applies the illness floor, marked by DailyVerdictRecord.preR1Floored. Card: yellowIllnessFloor state ahead of the driver-count branch. No golden changed. Red tests b0f7d5e.
+- 2026-12-23 R1 start gate closed: its exit criterion (R0 device-checked on the install branch) was met 2026-12-07 (entry below); the row had outlived its Review-by date.
 - 2026-12-20 F-54: owner chose the morning-only verdict. The load term is out of rawTruth (now the recovery-only verdict), action, canPushKeyLift and preR1RawTruth; total = recoveryScore (rawTotal, totalScore). loadMod is still computed and logged, with oldRuleTotal / oldRuleTruth and signalScores.loadScored = false; ReadinessResult and the write history carry loadMod. pushMinLoadMod deleted. The hold gate's load-origin branch, DisplayedTruth and ShadowVerdict are unchanged. Card: one activity line, no widget or Watch line. Goldens changed: yellow_load_only and red_load_recovery_green only (hand-edited to the engine output); guard pin bcffedce. Red tests 2a97917.
 - 2026-12-20 R2 start prerequisite amended: "and for the load term" removed, since load no longer enters the score.
 - 2026-12-19 Self-report compares the rating with the verdict captured at reveal (write-once on the day's self-report), not the latest log record: the log keeps only the last write per day, and 12/12, 12/13 and 12/14 were rewritten from green to yellow after the rating. Card line reads the captured values; the verdict card still shows the current verdict.

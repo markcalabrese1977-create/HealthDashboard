@@ -18,12 +18,15 @@ extension SharedStore {
         let workoutsByDay = Dictionary(grouping: effort.entries.values, by: \.dayISO)
         let days = Set(reports.keys).union(workoutsByDay.keys).union(loads.keys).sorted()
         print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        print("🪞 SELF-REPORT LOG — rated=\(reports.count) days=\(days.count) cachedWorkouts=\(effort.entries.count)")
+        let writes = loadVerdictWriteHistory()
+        // Settle can create a report before the rating, so count rated (or skipped) days only.
+        print("🪞 SELF-REPORT LOG — rated=\(reports.values.filter { $0.morningReadiness != nil }.count) days=\(days.count) cachedWorkouts=\(effort.entries.count)")
         print(loadScoringNote(field: "revealedTotal", log: log))   // F-54: revealedTotal changes meaning from that day
         for day in days {
             let sessions = WorkoutEffortDump.text(workouts: workoutsByDay[day] ?? [],
                                                   load: DayLoadContext.compute(dayISO: day, loads: loads))
-            print(SelfReportReveal.dumpLine(dateISO: day, report: reports[day] ?? DailySelfReport(), log: log, sessions: sessions))
+            print(SelfReportReveal.dumpLine(dateISO: day, report: reports[day] ?? DailySelfReport(), log: log, sessions: sessions,
+                                            writes: writes))
         }
         print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     }

@@ -1409,8 +1409,14 @@ enum SharedStore {
 
     /// F-54: one-line note on when a logged total stopped including the load term (the first record with
     /// signalScores.loadScored == false). `field` names the value the note is about (rawTotal, revealedTotal).
-    /// RED STUB (preR1 floor): one-line note on when preR1RawTruth started applying the illness floor.
-    static func preR1FloorNote(log: [DailyVerdictRecord]) -> String { "" }
+    /// One-line note on when preR1RawTruth started applying the illness floor (the first record with
+    /// preR1Floored == true); records before it carry the unfloored value.
+    static func preR1FloorNote(log: [DailyVerdictRecord]) -> String {
+        guard let first = log.filter({ $0.preR1Floored == true }).map(\.dateISO).min() else {
+            return "Note: no day logged with the floored preR1RawTruth yet; every preR1RawTruth so far is unfloored."
+        }
+        return "Note: preR1RawTruth applies the illness floor from \(first); earlier days do not."
+    }
 
     static func loadScoringNote(field: String, log: [DailyVerdictRecord]) -> String {
         guard let first = log.filter({ $0.signalScores?.loadScored == false }).map(\.dateISO).min() else {
@@ -1457,6 +1463,7 @@ enum SharedStore {
         let last  = entries.last?.dateISO  ?? "—"
         log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         log("📋 VERDICT LOG — count=\(entries.count) range=\(first)…\(last)")
+        log(preR1FloorNote(log: entries))   // preR1 changes meaning from that day
         for e in entries {
             log(verdictLogLine(e))
         }
@@ -1531,6 +1538,9 @@ enum SharedStore {
         guard let d = defaults() else { return }
 
         var log_ = loadVerdictLog()
+
+        // F-59: observers see the log as it stood before this write (the settled morning verdict).
+        VerdictLogWriteHook.beforeUpsert?(record, log_, Date())
 
         // Upsert: replace existing entry for the same date, or append.
         if let idx = log_.firstIndex(where: { $0.dateISO == record.dateISO }) {

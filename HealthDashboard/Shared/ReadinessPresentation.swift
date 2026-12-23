@@ -153,6 +153,12 @@ extension ReadinessResult {
             }
 
             if action == .yellow {
+                // F-60: yellow only because the illness carryover floor held a green score. Ahead of the
+                // load and driver-count branches, which would otherwise call it a cluster.
+                if illnessFloor == true {
+                    return .yellowIllnessFloor
+                }
+
                 // Load-caused yellow: the load-stripped recovery verdict is green, so any negative
                 // drivers were discounted by it (sub-verdict). Same attribution as .redLoad.
                 // rawRecoveryTruth .yellow / .red / nil keeps the recovery routing below.

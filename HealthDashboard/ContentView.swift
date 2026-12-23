@@ -926,7 +926,7 @@ DashboardCard(
         let today = SelfReportGate.dayISO(Date())
         // The verdict captured at reveal (SelfReportStore.captureReveal), not the latest record: the line
         // does not change when the day's verdict is rewritten later.
-        let line = SelfReportReveal.line(report: reports[today])
+        let line = SelfReportReveal.line(report: reports[today], current: readiness.truth)
         if line != revealLine { revealLine = line }
     }
 

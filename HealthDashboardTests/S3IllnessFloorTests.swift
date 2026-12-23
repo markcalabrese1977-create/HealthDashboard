@@ -4,7 +4,7 @@ import XCTest
 #if DEBUG
 // S3 D — illness carryover floor. A sick record in the verdict log on any of the previous
 // tempSickCorroborationDays (3) days, with today not sick, floors the RAW verdict at yellow (green -> yellow
-// only), through the shared verdictFor so rawTruth and rawRecoveryTruth agree. preR1RawTruth is not floored.
+// only), through the shared verdictFor so rawTruth, rawRecoveryTruth and (from 2026-12-23) preR1RawTruth agree.
 // Retiring the efficiency score would have turned 2026-12-06 green, a day the owner labelled yellow.
 // Baseline is ReadinessParityTests' 27 neutral days; today is 2026-05-28.
 final class S3IllnessFloorTests: XCTestCase {
@@ -98,11 +98,13 @@ final class S3IllnessFloorTests: XCTestCase {
         XCTAssertEqual(o.rec.illnessFloor, false)
     }
 
-    func test5_preR1RawTruthIsNotFloored() throws {
+    /// From 2026-12-23 preR1RawTruth applies the floor too (before, it was green here, unfloored).
+    func test5_preR1RawTruthIsFlooredFrom20261223() throws {
         seedSick("2026-05-26")
         let o = try run(dec6())
         XCTAssertEqual(o.rec.rawTruth, .yellow)
-        XCTAssertEqual(o.rec.preR1RawTruth, .green, "the pre-R1 counterfactual is the same verdictFor without the floor")
+        XCTAssertEqual(o.rec.preR1RawTruth, .yellow, "the pre-R1 counterfactual uses the same verdictFor with the floor")
+        XCTAssertEqual(o.rec.preR1Floored, true)
     }
 
     func test6_sickTodayDoesNotUseTheFloor() throws {

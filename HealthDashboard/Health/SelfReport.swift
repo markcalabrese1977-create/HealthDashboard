@@ -127,10 +127,31 @@ enum SelfReportSettleRule {
 enum SelfReportStore {
     static let key = "health.selfReport.v1"
 
-    /// RED STUB (F-59).
+    /// F-59: settle the day's morning verdict. Called on every stored verdict-log write with the log as it
+    /// stood BEFORE that write (VerdictLogWriteHook). The first such write at or after the cutoff hour stores
+    /// the day's record from that log, i.e. the last one written before the cutoff, and never again.
+    /// No record before the cutoff stores settledAt alone. Creates the day's report if it is not rated yet
+    /// (a later rating keeps the settled values). Display and storage only: the engine never reads it.
     @discardableResult
     static func captureSettle(now: Date = Date(), incomingDateISO: String, logBefore: [DailyVerdictRecord],
-                              calendar: Calendar = .current) -> Bool { false }
+                              calendar: Calendar = .current) -> Bool {
+        let day = SelfReportGate.dayISO(now, calendar: calendar)
+        guard incomingDateISO == day,
+              calendar.component(.hour, from: now) >= SelfReportSettleRule.cutoffHour else { return false }
+        var all = load()
+        var r = all[day] ?? DailySelfReport()
+        guard r.settledAt == nil else { return false }
+        if let record = logBefore.first(where: { $0.dateISO == day }),
+           let t = SelfReportReveal.truths(for: day, log: logBefore) {
+            r.settledDisplayed = t.displayed.rawValue
+            r.settledRaw = t.raw.rawValue
+            r.settledTotal = record.rawTotal
+        }
+        r.settledAt = now
+        all[day] = r
+        save(all)
+        return true
+    }
 
     private static var defaults: UserDefaults? { UserDefaults(suiteName: SharedStore.appGroupID) }
 
@@ -197,10 +218,17 @@ enum SelfReportReveal {
 
     /// "You: <rating> · Dashboard: <verdict at reveal>"; nil for skipped or unrated; "You: <rating>" until a
     /// verdict has been captured. Reads only the captured values, so it does not change during the day.
+    /// F-59: when the verdict has changed since rating, the line says so: against the settled verdict once it
+    /// exists, otherwise against `current` (today's displayed verdict).
     static func line(report: DailySelfReport?, current: ReadinessStatus? = nil) -> String? {
         guard let m = report?.morning, m != .skipped else { return nil }
         guard let shown = report?.revealedDisplayed.flatMap(ReadinessStatus.init(rawValue:)) else { return "You: \(m.title)" }
-        return "You: \(m.title) · Dashboard: \(shown.title)"
+        let same = "You: \(m.title) · Dashboard: \(shown.title)"
+        if let settled = report?.settledDisplayed.flatMap(ReadinessStatus.init(rawValue:)) {
+            return settled == shown ? same : "You: \(m.title) · Dashboard when you rated: \(shown.title), settled: \(settled.title)"
+        }
+        if let current, current != shown { return "You: \(m.title) · Dashboard when you rated: \(shown.title), now \(current.title)" }
+        return same
     }
 
     /// One DEBUG dump line per day: the verdict captured at reveal and the latest record side by side. The
@@ -230,17 +258,48 @@ enum SelfReportReveal {
         let latestText = latest.map {
             "latest=[displayed=\($0.displayed.rawValue) raw=\($0.raw.rawValue) total=\(latestTotal.map(String.init) ?? "n/a")]"
         } ?? "latest=n/a"
-        let compared = atReveal ?? latest?.displayed
-        let unreliable = atReveal == nil && latest != nil ? " (latest, unreliable)" : ""
-        let truthText = "\(atRevealText) \(latestText)\(unreliable)"
+        // F-59: the label compares the rating with the settled verdict. Captured at reveal but not settled yet:
+        // "pending". Neither value: the latest record, marked unreliable (as before).
+        let settled = report.settledDisplayed.flatMap(ReadinessStatus.init(rawValue:))
+        let settledText: String
+        if let s = settled, let at = report.settledAt {
+            settledText = "settled=[displayed=\(s.rawValue) raw=\(report.settledRaw ?? "n/a")"
+                + " total=\(report.settledTotal.map(String.init) ?? "n/a") at \(f.string(from: at))]"
+        } else if report.settledAt != nil {
+            settledText = String(format: "settled=none before %02d:00", SelfReportSettleRule.cutoffHour)
+        } else {
+            settledText = atReveal != nil ? "settled=pending" : "settled=n/a"
+        }
+        let neither = atReveal == nil && report.settledAt == nil
+        let unreliable = neither && latest != nil ? " (latest, unreliable)" : ""
+        let truthText = "\(atRevealText) \(settledText) \(latestText)\(unreliable)"
         var direction = "n/a"
-        if let m = morning, let shown = compared, let d = SelfReportMatch.direction(rating: m, displayed: shown) {
-            switch d {
-            case .match: direction = "match"
-            case .dashboardHarsher: direction = "dashboard harsher"
-            case .dashboardSofter: direction = "dashboard softer"
+        if let m = morning, m.severity != nil {
+            if let shown = settled ?? (neither ? latest?.displayed : nil),
+               let d = SelfReportMatch.direction(rating: m, displayed: shown) {
+                switch d {
+                case .match: direction = "match"
+                case .dashboardHarsher: direction = "dashboard harsher"
+                case .dashboardSofter: direction = "dashboard softer"
+                }
+            } else if report.settledAt != nil {
+                direction = "no settle"
+            } else if atReveal != nil {
+                direction = "pending"
             }
         }
-        return "  \(dateISO) | \(rating) | \(truthText) | \(direction) | \(sessions)"
+        let manual = manualInputChangedBeforeSettle(dateISO: dateISO, writes: writes, calendar: calendar)
+            ? " (manual input before settle)" : ""
+        return "  \(dateISO) | \(rating) | \(truthText) | \(direction)\(manual) | \(sessions)"
+    }
+
+    /// F-59 dump marker: the day's writes before the cutoff carry more than one manual (pain, sick) pair. A
+    /// change made before the day's first write is not seen (no earlier entry for that day to compare with).
+    static func manualInputChangedBeforeSettle(dateISO: String, writes: [VerdictWriteEntry], calendar: Calendar) -> Bool {
+        let p = dateISO.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 3, let cutoff = calendar.date(from: DateComponents(
+            year: p[0], month: p[1], day: p[2], hour: SelfReportSettleRule.cutoffHour)) else { return false }
+        let pairs = writes.filter { $0.dateISO == dateISO && $0.date < cutoff }.map { "\($0.pain)|\($0.sick)" }
+        return Set(pairs).count > 1
     }
 }
