@@ -355,7 +355,9 @@ final class SelfReportTests: XCTestCase {
         let dump = SelfReportReveal.dumpLine(dateISO: "2026-12-18", report: after, log: eveningLog, calendar: cal)
         XCTAssertTrue(dump.contains("atReveal=[displayed=green raw=green total=0 at 07:02]"), dump)
         XCTAssertTrue(dump.contains("latest=[displayed=red raw=red total=-2]"), dump)
-        XCTAssertTrue(dump.contains("| match |"), dump)
+        // F-59: the label waits for the settled verdict; the reveal value alone never sets it.
+        XCTAssertTrue(dump.contains("settled=pending"), dump)
+        XCTAssertTrue(dump.contains("| pending |"), dump)
         XCTAssertFalse(dump.contains("harsher"), dump)
         XCTAssertFalse(dump.contains("unreliable"), dump)
     }

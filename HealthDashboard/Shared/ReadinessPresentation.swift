@@ -12,6 +12,12 @@ struct ReadinessPresentation: Equatable {
 }
 
 /// F-54: the card's activity line. loadMod no longer changes the verdict; this says it in words.
+/// F-60: card copy for a day the illness carryover floor held a green-scoring verdict at yellow.
+enum IllnessFloorCardCopy {
+    static let explanation = IllnessFloorCopy.sentence + " Today's signals on their own read green."
+    static let driverSummary = "Held after recent sickness"
+}
+
 enum ActivityLoadLine {
     /// loadMod at or below this shows "above your usual".
     static let aboveUsualLoadMod = -1
@@ -38,6 +44,7 @@ enum ReadinessMessageState {
     case yellowLoad     // yellow with zero negative recovery drivers → load-driven caution
     case yellowLoadMinorDrivers  // yellow, recovery-only verdict green, but ≥1 sub-verdict negative driver
     case gateHold       // rawTruth green, display held amber for one-day confirmation
+    case yellowIllnessFloor  // F-60: yellow only because the illness carryover floor held a green score
     case red
     case redLoad        // red with recovery-only verdict green → load-driven, not recovery-driven
     case sick
@@ -88,6 +95,12 @@ extension ReadinessResult {
                 return negatives.map { driverDisplay($0) }.joined(separator: ", ")
             }
             return "Several recovery signals off"
+
+        case .yellowIllnessFloor:
+            if !negatives.isEmpty {
+                return negatives.map { driverDisplay($0) }.joined(separator: ", ")
+            }
+            return IllnessFloorCardCopy.driverSummary
 
         case .yellowLoad, .yellowLoadMinorDrivers:
             // No negative recovery drivers (or only sub-verdict ones) — the caution is load, not recovery.
@@ -140,6 +153,12 @@ extension ReadinessResult {
             }
 
             if action == .yellow {
+                // F-60: yellow only because the illness carryover floor held a green score. Ahead of the
+                // load and driver-count branches, which would otherwise call it a cluster.
+                if illnessFloor == true {
+                    return .yellowIllnessFloor
+                }
+
                 // Load-caused yellow: the load-stripped recovery verdict is green, so any negative
                 // drivers were discounted by it (sub-verdict). Same attribution as .redLoad.
                 // rawRecoveryTruth .yellow / .red / nil keeps the recovery routing below.
@@ -228,6 +247,12 @@ extension ReadinessResult {
             baseExplanation = ReadinessLoadMinorDriversCopy.explanation(
                 negativeLabels: negativeDrivers.map { $0.label }
             )
+            guidanceButtonTitle = "View training guidance"
+
+        case .yellowIllnessFloor:
+            headline = "Train with guardrails"
+            subline = "Do not push today"
+            baseExplanation = IllnessFloorCardCopy.explanation
             guidanceButtonTitle = "View training guidance"
 
         case .gateHold:

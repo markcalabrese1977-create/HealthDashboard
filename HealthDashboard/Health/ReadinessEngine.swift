@@ -474,7 +474,8 @@ enum ReadinessEngine {
 
         // S3 D: illness carryover. Sick logged on any of the previous tempSickCorroborationDays days and not
         // sick today floors the raw verdict at yellow (never raises yellow to red). Applied to rawTruth and
-        // rawRecoveryTruth through this one verdictFor; preR1RawTruth below is deliberately not floored.
+        // rawRecoveryTruth through this one verdictFor, and to preR1RawTruth below (from 2026-12-23, marked by
+        // preR1Floored), so preR1 stays "the live rules without the temp rule".
         let illnessCarryover = !manual.isSick && sickInLog(before: today?.dayISO)
         let truthWithoutFloor = verdictFor(total, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow)
         var truth = verdictFor(total, clusters: clusterCount, forceRed: forceRed, forceYellow: forceYellow, floorYellow: illnessCarryover)
@@ -497,7 +498,7 @@ enum ReadinessEngine {
             || (pain >= ReadinessTuning.painForceRedMinLevel && recoveryPreR1 <= ReadinessTuning.painForceRedRecoveryMax)
         // F-54: no loadMod here either, so preR1 stays "the live rules without the temp rule".
         let preR1RawTruth = verdictFor(recoveryPreR1, clusters: clusterCountPreR1,
-                                       forceRed: forceRedPreR1, forceYellow: forceYellowPreR1)
+                                       forceRed: forceRedPreR1, forceYellow: forceYellowPreR1, floorYellow: illnessCarryover)
 
         // MARK: - Hysteresis gate (Option A: consecutive-day confirmation for Yellow→Green)
         // Raw computed verdict is stored to the log unconditionally every run.
@@ -541,7 +542,8 @@ enum ReadinessEngine {
                 preR1RawTruth: preR1RawTruth,
                 illnessFloor: illnessFloor,
                 oldRuleTotal: oldRuleTotal,
-                oldRuleTruth: oldRuleTruth
+                oldRuleTruth: oldRuleTruth,
+                preR1Floored: true
             )
         )
 
@@ -880,7 +882,8 @@ enum ReadinessEngine {
             spo2Base: spo2Base,
             trimpBase: trimpBase,
             tempCorroborated: tempCorroborated,
-            loadMod: loadMod
+            loadMod: loadMod,
+            illnessFloor: illnessFloor
         )
     }
 }

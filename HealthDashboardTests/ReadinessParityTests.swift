@@ -200,6 +200,7 @@ final class ReadinessParityTests: XCTestCase {
             // F-54 old-rule fields added after the golden; asserted in MorningOnlyVerdictTests.
             gotRecord.removeValue(forKey: "oldRuleTotal")
             gotRecord.removeValue(forKey: "oldRuleTruth")
+            gotRecord.removeValue(forKey: "preR1Floored")   // 2026-12-23; asserted in SettledMorningVerdictTests
             XCTAssertEqual(gotRecord as NSDictionary,
                            try XCTUnwrap(want["record"] as? NSDictionary),
                            "\(f.name): DailyVerdictRecord drifted from main golden")
@@ -210,6 +211,7 @@ final class ReadinessParityTests: XCTestCase {
             got.removeValue(forKey: "tempCorroborated")           // R1; asserted in TempCorroborationTests
             got.removeValue(forKey: "canPushKeyLiftWithoutLoad")   // added after the golden; asserted in CanPushWithoutLoadTests
             got.removeValue(forKey: "loadMod")                     // F-54; asserted in MorningOnlyVerdictTests
+            got.removeValue(forKey: "illnessFloor")                // F-60; asserted in SettledMorningVerdictTests
             // Baselines added after the golden (R0 commit 2); asserted in ReadinessBaselinesTests.
             for k in ["rhrBase", "hrvBase", "sleepTarget", "tempBase", "rrBase", "spo2Base", "trimpBase"] {
                 got.removeValue(forKey: k)
