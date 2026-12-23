@@ -418,6 +418,9 @@ struct SignalScores: Codable, Equatable {
     /// S3: false once sleepEff stopped entering rawRecovery (sleepEff then holds the score the OLD rule would
     /// have given, logged for review). nil = a record written before S3, where sleepEff was scored.
     var effScored: Bool? = nil
+    /// F-54: false once loadMod stopped entering the verdict (loadMod is still computed and logged; the record's
+    /// oldRuleTotal / oldRuleTruth hold what the old rule would have given). nil = written before F-54, load scored.
+    var loadScored: Bool? = nil
 }
 
 struct DailyVerdictRecord: Codable, Equatable {
@@ -465,6 +468,15 @@ struct DailyVerdictRecord: Codable, Equatable {
     // yellow or red; true = the floor changed the raw verdict from green to yellow. preR1RawTruth is never floored.
     let illnessFloor: Bool?
 
+    // F-54 (additive, optional, forward-only): the total and raw verdict the OLD rule would have given, with
+    // loadMod in the score (recovery + loadMod, through the same verdictFor and the same illness floor).
+    // nil = written before F-54, when rawTotal and rawTruth were themselves the old rule.
+    let oldRuleTotal: Int?
+    let oldRuleTruth: ReadinessStatus?
+    // preR1 floor, 2026-12-23 (additive, optional, forward-only): true = preR1RawTruth on this record applies the illness floor.
+    // nil = written before, when preR1RawTruth was not floored. Marks the day preR1 changed meaning.
+    let preR1Floored: Bool?
+
     init(
         dateISO: String,
         rawTotal: Int,
@@ -483,7 +495,10 @@ struct DailyVerdictRecord: Codable, Equatable {
         signalScores: SignalScores? = nil,
         tempCorroborated: Bool? = nil,
         preR1RawTruth: ReadinessStatus? = nil,
-        illnessFloor: Bool? = nil
+        illnessFloor: Bool? = nil,
+        oldRuleTotal: Int? = nil,
+        oldRuleTruth: ReadinessStatus? = nil,
+        preR1Floored: Bool? = nil
     ) {
         self.dateISO = dateISO
         self.rawTotal = rawTotal
@@ -503,6 +518,9 @@ struct DailyVerdictRecord: Codable, Equatable {
         self.tempCorroborated = tempCorroborated
         self.preR1RawTruth = preR1RawTruth
         self.illnessFloor = illnessFloor
+        self.oldRuleTotal = oldRuleTotal
+        self.oldRuleTruth = oldRuleTruth
+        self.preR1Floored = preR1Floored
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -512,6 +530,8 @@ struct DailyVerdictRecord: Codable, Equatable {
         case signalScores
         case tempCorroborated, preR1RawTruth
         case illnessFloor
+        case oldRuleTotal, oldRuleTruth
+        case preR1Floored
     }
 
     init(from decoder: Decoder) throws {
@@ -537,7 +557,17 @@ struct DailyVerdictRecord: Codable, Equatable {
         tempCorroborated = try c.decodeIfPresent(Bool.self, forKey: .tempCorroborated)
         preR1RawTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .preR1RawTruth)
         illnessFloor = try c.decodeIfPresent(Bool.self, forKey: .illnessFloor)
+        oldRuleTotal = try c.decodeIfPresent(Int.self, forKey: .oldRuleTotal)
+        oldRuleTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .oldRuleTruth)
+        preR1Floored = try c.decodeIfPresent(Bool.self, forKey: .preR1Floored)
     }
+}
+
+/// Called by SharedStore.appendVerdictLog on a stored write (main app, persistence not suppressed), with the
+/// incoming record and the log as it stood BEFORE the upsert, and the write time. The app installs
+/// SelfReportStore.captureSettle here at launch (not under XCTest); nil = no observer.
+enum VerdictLogWriteHook {
+    static var beforeUpsert: ((DailyVerdictRecord, [DailyVerdictRecord], Date) -> Void)? = nil
 }
 
 // MARK: - Displayed truth from the verdict log
@@ -733,6 +763,14 @@ struct ReadinessResult: Codable, Equatable {
     // (temp scored 0, not counted); nil = no raw temp signal, or encoded before this field existed.
     // Display-only: the temp tile uses it for tone.
     var tempCorroborated: Bool? = nil
+
+    // F-54: the load term, still computed but no longer in the verdict. Display-only: drives the card's
+    // activity line. nil = encoded before this field existed, or `.empty`.
+    var loadMod: Int? = nil
+
+    // F-60: true = the illness carryover floor held a green-scoring day at yellow (the record's illnessFloor).
+    // Display-only: selects the floor card state. nil = no floor, or encoded before this field existed.
+    var illnessFloor: Bool? = nil
 }
 extension ReadinessResult {
     /// Inert placeholder shown only for the instant between view creation and the
@@ -1369,6 +1407,24 @@ enum SharedStore {
         return decoded
     }
 
+    /// F-54: one-line note on when a logged total stopped including the load term (the first record with
+    /// signalScores.loadScored == false). `field` names the value the note is about (rawTotal, revealedTotal).
+    /// One-line note on when preR1RawTruth started applying the illness floor (the first record with
+    /// preR1Floored == true); records before it carry the unfloored value.
+    static func preR1FloorNote(log: [DailyVerdictRecord]) -> String {
+        guard let first = log.filter({ $0.preR1Floored == true }).map(\.dateISO).min() else {
+            return "Note: no day logged with the floored preR1RawTruth yet; every preR1RawTruth so far is unfloored."
+        }
+        return "Note: preR1RawTruth applies the illness floor from \(first); earlier days do not."
+    }
+
+    static func loadScoringNote(field: String, log: [DailyVerdictRecord]) -> String {
+        guard let first = log.filter({ $0.signalScores?.loadScored == false }).map(\.dateISO).min() else {
+            return "Note: every \(field) so far includes the load term (no day logged under F-54 yet)."
+        }
+        return "Note: \(field) excludes the load term from \(first) (F-54); earlier days include it."
+    }
+
     /// One dump line for a verdict-log record. Pure: formatting only, no stored state touched.
     static func verdictLogLine(_ e: DailyVerdictRecord) -> String {
         var flags: [String] = []
@@ -1394,7 +1450,9 @@ enum SharedStore {
         if let c = e.tempCorroborated { r1.append("temp corr=\(c)") }
         if let p = e.preR1RawTruth { r1.append("preR1=\(p.rawValue)") }
         let r1Str = (r1.isEmpty ? "" : " | " + r1.joined(separator: " ")) + (e.illnessFloor == true ? " | floor" : "")
-        return "  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)] | \(scoresStr)\(r1Str)"
+        // F-54: the old rule's verdict and total beside the live values (only on records that carry them).
+        let oldRule = e.oldRuleTruth.map { t in " | oldRule=\(t.rawValue)/\(e.oldRuleTotal.map(String.init) ?? "n/a")" } ?? ""
+        return "  \(e.dateISO) | \(e.rawTruth.rawValue) | total=\(e.rawTotal) | recovery=\(recovStr) | [\(flagStr)] | \(scoresStr)\(r1Str)\(oldRule)"
     }
 
     /// Prints a human-readable summary of the persisted verdict log to the console.
@@ -1405,6 +1463,7 @@ enum SharedStore {
         let last  = entries.last?.dateISO  ?? "—"
         log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         log("📋 VERDICT LOG — count=\(entries.count) range=\(first)…\(last)")
+        log(preR1FloorNote(log: entries))   // preR1 changes meaning from that day
         for e in entries {
             log(verdictLogLine(e))
         }
@@ -1479,6 +1538,9 @@ enum SharedStore {
         guard let d = defaults() else { return }
 
         var log_ = loadVerdictLog()
+
+        // F-59: observers see the log as it stood before this write (the settled morning verdict).
+        VerdictLogWriteHook.beforeUpsert?(record, log_, Date())
 
         // Upsert: replace existing entry for the same date, or append.
         if let idx = log_.firstIndex(where: { $0.dateISO == record.dateISO }) {
@@ -1964,6 +2026,8 @@ struct VerdictWriteEntry: Codable, Equatable {
     let pain: Int
     /// The `sick` the evaluation ran with (the record's own flag).
     let sick: Bool
+    /// F-54: the day's load term (the record's signalScores.loadMod). Not in `total` from F-54 on. nil = older entry.
+    var loadMod: Int? = nil
 }
 
 enum VerdictWriteHistory {
@@ -1980,7 +2044,7 @@ enum VerdictWriteHistory {
         last.dateISO == new.dateISO && last.rawTruth == new.rawTruth
             && last.rawRecoveryTruth == new.rawRecoveryTruth && last.flags == new.flags
             && last.recovery == new.recovery && last.total == new.total
-            && last.pain == new.pain && last.sick == new.sick
+            && last.pain == new.pain && last.sick == new.sick && last.loadMod == new.loadMod
     }
 
     /// Appends only when the entry differs from the last history entry FOR THE SAME DATE; otherwise unchanged.
@@ -2010,7 +2074,7 @@ enum VerdictWriteHistory {
             date: date, dateISO: record.dateISO,
             rawTruth: record.rawTruth.rawValue, rawRecoveryTruth: record.rawRecoveryTruth.rawValue,
             flags: flags, recovery: record.rawRecovery, total: record.rawTotal,
-            pain: pain, sick: record.sick)
+            pain: pain, sick: record.sick, loadMod: record.signalScores?.loadMod)
     }
 
     /// `2026-12-04 06:49:12 EST | 2026-12-04 | raw=green recoveryTruth=green | recovery=-1 total=-1 | [—] | manual pain=0 sick=false`
@@ -2020,7 +2084,7 @@ enum VerdictWriteHistory {
         f.timeZone = timeZone
         f.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
         return "  \(f.string(from: e.date)) | \(e.dateISO) | raw=\(e.rawTruth) recoveryTruth=\(e.rawRecoveryTruth)"
-            + " | recovery=\(e.recovery.map(String.init) ?? "nil") total=\(e.total)"
+            + " | recovery=\(e.recovery.map(String.init) ?? "nil") total=\(e.total) load=\(e.loadMod.map(String.init) ?? "n/a")"
             + " | [\(e.flags.isEmpty ? "—" : e.flags.joined(separator: ","))]"
             + " | manual pain=\(e.pain) sick=\(e.sick)"
     }

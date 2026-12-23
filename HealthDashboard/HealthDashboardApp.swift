@@ -19,6 +19,13 @@ struct HealthDashboardApp: App {
     private let store = HKHealthStore()
 
     init() {
+        // F-59: settle the morning verdict on the first verdict-log write at or after the cutoff. Not under
+        // XCTest: tests install the hook themselves, so a suite run after 11:00 never writes the store.
+        if !AppEnvironment.isRunningTests {
+            VerdictLogWriteHook.beforeUpsert = { incoming, logBefore, now in
+                SelfReportStore.captureSettle(now: now, incomingDateISO: incoming.dateISO, logBefore: logBefore)
+            }
+        }
         setupHealthKitBackgroundDelivery()
         _ = WatchSessionManager.shared   // activate WCSession early so it's ready by the first backfill
         #if DEBUG

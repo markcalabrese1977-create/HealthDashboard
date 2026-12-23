@@ -636,6 +636,7 @@ final class HealthKitManager {
         #if DEBUG
         // Blocker-2 readout: composite(D) vs logged readiness(D+1) over matured days.
         print(SleepCompositeValidator.run().summary)
+        print(SharedStore.loadScoringNote(field: "rawTotal", log: SharedStore.loadVerdictLog()))   // F-54
         #endif
 
         // Cache the newest night's raw segments for transient sleep-quality scoring.
@@ -1317,6 +1318,7 @@ final class HealthKitManager {
         case .hiking: return "Hiking"
         case .swimming: return "Swimming"
         case .yoga: return "Yoga"
+        case .mindAndBody: return "Mind & Body"   // raw value 29
         case .highIntensityIntervalTraining: return "HIIT"
         case .elliptical: return "Elliptical"
         case .rowing: return "Rowing"

@@ -111,14 +111,17 @@ final class ReadinessRedLoadPresentationTests: XCTestCase {
 
     // MARK: End to end through the engine
 
-    func testEngineLoadCausedRedProducesRedLoadCard() throws {
+    /// Before F-54 this fixture was a load-caused red with the "Heavy load today" card. Since F-54 the engine no
+    /// longer produces a load-caused red (the .redLoad state stays for cached results; a follow-up deletes it).
+    func testF54_formerLoadCausedRedIsNoLongerRed() throws {
         let fixture = try XCTUnwrap(ReadinessParityTests.fixtures.first { $0.name == "red_load_recovery_green" })
         UserDefaults(suiteName: SharedStore.appGroupID)?.removeObject(forKey: SharedStore.verdictLogKey)
 
         let r = ReadinessEngine.evaluate(history: fixture.history, manual: fixture.manual)
-        XCTAssertEqual(r.action, .red)
+        XCTAssertEqual(r.action, .green)
         XCTAssertEqual(r.rawRecoveryTruth, .green)
-        XCTAssertEqual(r.presentation(manual: fixture.manual).headline, "Heavy load today")
+        XCTAssertNotEqual(r.resolveMessageState(manual: fixture.manual), .redLoad)
+        XCTAssertNotEqual(r.presentation(manual: fixture.manual).headline, "Heavy load today")
     }
 
     func testEngineRecoveryCausedRedKeepsRedCopy() throws {

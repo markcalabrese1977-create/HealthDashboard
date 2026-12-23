@@ -179,16 +179,18 @@ final class ReadinessGreenNoPushLoadTests: XCTestCase {
         super.tearDown()
     }
 
-    /// Real 10-24 shape: recovery +3 (HRV, RHR, sleep), load -3. The engine produces it; the card says load.
-    func testEngineLoadBlockedShapeResolvesToTheNewState() {
+    /// Real 10-24 shape: recovery +3 (HRV, RHR, sleep), load -3. Before F-54 the engine produced the load-blocked
+    /// state; since F-54 load no longer blocks push, so the engine never reaches .greenNoPushLoad (the state stays
+    /// for results cached before the change; a follow-up deletes it).
+    func testF54_engineLoadHeavyShapeIsAPushDay() {
         seedGreenYesterday()
         let r = ReadinessEngine.evaluate(
             history: history(hrv: 33, rhr: 62, sleep: 9.0, inBed: 9.7, trimp: 70, baselineTrimp: 30),
             manual: manualOff)
-        XCTAssertFalse(r.canPushKeyLift)
+        XCTAssertTrue(r.canPushKeyLift)
         XCTAssertEqual(r.canPushKeyLiftWithoutLoad, true)
-        XCTAssertEqual(r.resolveMessageState(manual: manualOff), .greenNoPushLoad)
-        XCTAssertFalse(r.presentation(manual: manualOff).explanation.contains("not strong enough"))
+        XCTAssertEqual(r.resolveMessageState(manual: manualOff), .greenPush)
+        XCTAssertEqual(r.loadMod, -3)
     }
 
     /// rrUp10 only (no negative driver, no load): the old state and copy.

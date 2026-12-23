@@ -175,8 +175,8 @@ enum ReadinessParityGolden {
       "hrvDownTrend": false,
       "rawRecovery": -2,
       "rawRecoveryTruth": "green",
-      "rawTotal": -7,
-      "rawTruth": "red",
+      "rawTotal": -2,
+      "rawTruth": "green",
       "rhrUp4": false,
       "rrUp10": false,
       "sick": false,
@@ -185,9 +185,9 @@ enum ReadinessParityGolden {
       "tempUp03": false
     },
     "result": {
-      "action": "red",
-      "actionMessage": "Reduce: choose the lowest-cost version of training (lighter loads and/or fewer sets). No intensifiers, no grinders.",
-      "actionTitle": "Reduce cost today",
+      "action": "green",
+      "actionMessage": "Recovery is green today. We’re confirming it with another day of data before clearing the badge to green — train normally and keep it clean, no extra cost or hero sets.",
+      "actionTitle": "Recovery looks good — confirming",
       "canPushKeyLift": false,
       "cardioLoad": 130,
       "confidence": "medium",
@@ -208,13 +208,13 @@ enum ReadinessParityGolden {
       ],
       "hrvDelta": 0,
       "mechanicalLoad": 0,
-      "rawTruth": "red",
+      "rawTruth": "green",
       "rhrDelta": 0,
       "rrDelta": 0,
       "sleepDelta": 0.5,
       "tempDelta": 0,
-      "totalScore": -7,
-      "truth": "red"
+      "totalScore": -2,
+      "truth": "yellow"
     }
   },
   "red_recovery_cluster": {
@@ -443,8 +443,8 @@ enum ReadinessParityGolden {
       "hrvDownTrend": false,
       "rawRecovery": 0,
       "rawRecoveryTruth": "green",
-      "rawTotal": -4,
-      "rawTruth": "yellow",
+      "rawTotal": 0,
+      "rawTruth": "green",
       "rhrUp4": false,
       "rrUp10": false,
       "sick": false,
@@ -453,9 +453,9 @@ enum ReadinessParityGolden {
       "tempUp03": false
     },
     "result": {
-      "action": "yellow",
-      "actionMessage": "Run the plan, but avoid top-end effort. Stay honest with RIR and skip any push or intensifier work. If something feels off early, adjust instead of forcing it.",
-      "actionTitle": "Train with guardrails",
+      "action": "green",
+      "actionMessage": "Recovery is green today. We’re confirming it with another day of data before clearing the badge to green — train normally and keep it clean, no extra cost or hero sets.",
+      "actionTitle": "Recovery looks good — confirming",
       "canPushKeyLift": false,
       "cardioLoad": 90,
       "confidence": "high",
@@ -466,12 +466,12 @@ enum ReadinessParityGolden {
       "flags": [],
       "hrvDelta": 0,
       "mechanicalLoad": 0,
-      "rawTruth": "yellow",
+      "rawTruth": "green",
       "rhrDelta": 0,
       "rrDelta": 0,
       "sleepDelta": 0.5,
       "tempDelta": 0,
-      "totalScore": -4,
+      "totalScore": 0,
       "truth": "yellow"
     }
   }

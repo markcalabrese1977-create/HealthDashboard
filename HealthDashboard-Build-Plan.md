@@ -4,7 +4,10 @@ Live plan only. History: HealthDashboard-Build-Plan-Archive.md. Git facts: run s
 
 ## Now
 
-- **Collect mornings:** ratings, verdicts and old-rule values, until the R1 live review. Exit: the R1 live review (gate below) runs on the collected days.
+- **F-54 — morning-only verdict (owner decision 2026-12-20).** The load term leaves the verdict (rawTruth, action, push, preR1RawTruth); loadMod is still logged beside the old rule's total and verdict, and the card says today's activity in words. Exit: reviewed, merged and installed; the F-54 review gate below then decides keep or revert.
+- **Collect mornings (alongside):** ratings, verdicts and old-rule values, until the R1 live review. Exit: the R1 live review (gate below) runs on the collected days.
+  - Done: F-59 settled morning verdict (last record written before 11:00, stored once at the first write at or after it); the match label uses it, the card line names a change since rating.
+  - Done: F-60 floor copy on the card (yellowIllnessFloor state for a floored green-score day).
 
 ## Next
 
@@ -29,15 +32,15 @@ Parked:
 
 | Gate | Blocks | Exit criterion | Review by |
 |---|---|---|---|
-| R1 start | R1 | R0 device-checked on the install branch | 2026-12-20 |
-| R1 live review | R2 | compare preR1RawTruth with live verdicts against owner labels | 2026-12-27 |
+| R1 live review | R2 | compare preR1RawTruth with live verdicts against owner labels. preR1 applies the illness floor from 2026-12-23 (preR1Floored); 12/23 logged preR1=green before the fix and reads as yellow | 2026-12-27 |
 | R2 start | R2 | R1 exit gate met | 2026-12-27 |
-| R2 start prerequisite | R2 | a deliberate engine-level fixture at each score cutoff and for the load term; mutation table (full suite) clean | 2026-12-27 |
+| R2 start prerequisite | R2 | a deliberate engine-level fixture at each score cutoff; mutation table (full suite) clean | 2026-12-27 |
 | R4 start | R4 | R2 exit gate met | 2027-01-15 |
 | L4 | L4 | iOS 27.3 SDK installed | 2027-01-15 |
 | S3 live review | — | compare signalScores.sleepEff (old rule) with verdicts and morning ratings; review illnessFloor days against owner labels | 2027-01-17 |
+| F-54 review | — | compare oldRuleTruth with live verdicts and captured-reveal ratings; keep or revert | 2027-01-17 |
 | Shadow verdict | — | Decisions entry: adopt or remove | 2027-01-15 |
-| Self-report review | — | 30 rated mornings; decide whether the rating becomes a corroborator | 2027-01-17 |
+| Self-report review | — | 30 rated mornings; decide whether the rating becomes a corroborator. Only rows with captured reveal-time values count, from the day reveal-time capture ships. Captured before F-59, settled by hand from the write history: 12/20 ready/green, 12/21 ready/green (sick flag at 19:31, after the cutoff), 12/22 takeItEasy/red, 12/23 holdBack/yellow. | 2027-01-17 |
 
 ## Follow-ups
 
@@ -58,7 +61,7 @@ Parked:
 - F-15 [unassigned] Waist "4w Δ" baseline has no upper age bound.
 - F-16 [unassigned] Weight polarity is hard-coded "lower is better"; owner to confirm direction.
 - F-17 [unassigned] persistManual stamps snapshot.updatedAt with no fetch (Inferred, not run).
-- F-18 [unassigned] Hysteresis hold says "Held from yesterday" on first run with no record.
+- F-18 [unassigned] Hysteresis hold says "Held from yesterday" on first run with no record. A day with no verdict record is treated as a hold, so the next green morning shows yellow with push off (ReadinessEngine.swift:582–588, SharedHealthSnapshot.swift:571). Intended for first run only; a mid-history gap was never decided. Owner leans toward no hold when yesterday is missing. Decide and fix with the label.
 - F-19 [unassigned] Weekly card: replace the .empty equality check in WeeklyVerdictInput.todayTruth.
 - F-20 [unassigned] A refresh after midnight on thin overnight data counts as a current verdict.
 - F-21 [unassigned] Watch complication has no verdict day or staleness state.
@@ -81,6 +84,11 @@ Parked:
 - F-51 [unassigned] Card copy: 'Recovery signals are aligned' and 'Some signals are mixed' appear in the same explanation when HRV is the only negative.
 - F-52 [R4] HRV driver reads 'within normal range' while scoring -1 (12/09: -8.4%).
 - F-53 [R4] 12/10: HRV +30.6% scored +2 on a morning the owner rated hold back; review the positive HRV bands.
+- F-55 [unassigned] M2 survivor: captureReveal has no test pinning the morning-entry condition (SelfReport.swift:155). Add one next time the file is touched.
+- F-56 [F-54] Delete what F-54 made unreachable from the engine: the four load card states (yellowLoad, yellowLoadMinorDrivers, redLoad, greenNoPushLoad), their copy, and ReadinessResult.canPushKeyLiftWithoutLoad (now equal to canPushKeyLift). Kept one round so results cached before F-54 still render.
+- F-57 [unassigned] Workout-effort cache entries stored before the Mind & Body name still read "Activity 29"; rename on read or re-query.
+- F-58 [unassigned] M4 and M11 test gaps from the F-54 mutation table: oldRuleTruth on an illness-floor day with load (ReadinessEngine.swift:483), and R1Replay push under load (R1Replay.swift:122). Red-first tests next time either file is touched.
+- F-61 [unassigned] Settle edge cases: a day with no verdict write at or after 11:00, and a pre-cutoff record computed from history that still ends yesterday. Decide and test.
 - F-42 [unassigned] Big temp spikes cluster on partial-mask nights (10 of 13); myAir data is not available to the app, so no automatic input.
 - F-43 [unassigned] Watch sleep exceeds mask-on time by 2+ h on 40% of nights. Owner confirmed 2026-12-07: this is real unmasked sleep, mostly weekends. No app input planned; R1 covers the wrist-temp side effect.
 - F-44 [unassigned] SpO2 daily value mixes daytime and overnight readings; consider sleep-window only.
@@ -88,6 +96,12 @@ Parked:
 
 ## Decisions
 
+- 2026-12-23 stack merged to main: reveal capture, F-54 morning-only verdict, F-59 settled verdict, F-60 floor card. Device-verified 12/20–12/23.
+- 2026-12-23 F-59, F-60 and the preR1 floor built at owner's direction. Settled morning verdict: the day's last verdict record written before SelfReportSettleRule.cutoffHour (11), stored write-once on DailySelfReport by the first stored verdict-log write at or after it (VerdictLogWriteHook, installed by the app, not under XCTest); no record before the cutoff stores settledAt alone (label "no settle"). The dump label uses settled ("pending" before it); captureReveal timing unchanged. preR1RawTruth applies the illness floor, marked by DailyVerdictRecord.preR1Floored. Card: yellowIllnessFloor state ahead of the driver-count branch. No golden changed. Red tests b0f7d5e.
+- 2026-12-23 R1 start gate closed: its exit criterion (R0 device-checked on the install branch) was met 2026-12-07 (entry below); the row had outlived its Review-by date.
+- 2026-12-20 F-54: owner chose the morning-only verdict. The load term is out of rawTruth (now the recovery-only verdict), action, canPushKeyLift and preR1RawTruth; total = recoveryScore (rawTotal, totalScore). loadMod is still computed and logged, with oldRuleTotal / oldRuleTruth and signalScores.loadScored = false; ReadinessResult and the write history carry loadMod. pushMinLoadMod deleted. The hold gate's load-origin branch, DisplayedTruth and ShadowVerdict are unchanged. Card: one activity line, no widget or Watch line. Goldens changed: yellow_load_only and red_load_recovery_green only (hand-edited to the engine output); guard pin bcffedce. Red tests 2a97917.
+- 2026-12-20 R2 start prerequisite amended: "and for the load term" removed, since load no longer enters the score.
+- 2026-12-19 Self-report compares the rating with the verdict captured at reveal (write-once on the day's self-report), not the latest log record: the log keeps only the last write per day, and 12/12, 12/13 and 12/14 were rewritten from green to yellow after the rating. Card line reads the captured values; the verdict card still shows the current verdict.
 - 2026-12-19 L1 parked at owner's direction; branches kept, worktree removed.
 - 2026-12-10 workout-hr-cache device check passed 2026-12-10: TRIMP identical on 12/09, overnight background runs 0.3-2.7 s, max of last 50 refreshes 4.2 s, no expiries.
 - 2026-12-10 Stack merged to main in one step: every change ran on device between 12/06 and 12/10. Gates "Stack to main" and "evaluate() purity" closed by this merge (their exits are met).
@@ -156,7 +170,7 @@ Verbatim from the previous plan (R1 also carries the pin-test line from r3-fixed
 - Delete the dead −2/−3 branches (line 144 clamps all negatives to −1).
 - Exit gate: HRV series identity documented; SWC threshold reproduces the intended 11/16 outcome (−6.8% on a ~23.6 ms baseline does not score unless it clears 0.5 × SD).
 
-### L1 — VO2max calibration (FIRST)
+### L1 — VO2max calibration (parked 2026-12-19)
 
 Purpose: validate the input that feeds Apple's Health Age. Branches: `feature/vo2max-capture` (`a3812c4`) and `test/vo2max-on-main` (`bdcf44a`, `a3812c4` plus merges of `main`); both pushed 2026-11-16, unmerged. `test/vo2max-on-main` supersedes `feature/vo2max-capture` (same capture commit plus merges of `main`); work and merge from it. Sequence:
 

@@ -78,11 +78,10 @@ final class CanPushWithoutLoadTests: XCTestCase {
     private func run(_ t: Today, seedGreen: Bool = true) -> (result: ReadinessResult, loadMod: Int, recovery: Int) {
         if seedGreen { seedGreenYesterday() } else { clearLog() }
         let r = ReadinessEngine.evaluate(history: history(t), manual: t.manual)
-        // The persisted record carries rawTotal (recovery + load) and rawRecovery, so the load term is
-        // observable: loadMod = rawTotal - rawRecovery.
+        // F-54: rawTotal no longer includes the load term; the logged signalScores.loadMod still does.
         let rec = SharedStore.loadVerdictLog().first { $0.dateISO == todayISO() }
         let recovery = rec?.rawRecovery ?? .min
-        return (r, (rec?.rawTotal ?? 0) - (rec?.rawRecovery ?? 0), recovery)
+        return (r, rec?.signalScores?.loadMod ?? 0, recovery)
     }
 
     // Recovery +3: HRV +23% (+2), RHR -3 bpm (+1), sleep 9.0 h scores 0 (S3 removed the +1 long-sleep promotion;
@@ -107,22 +106,22 @@ final class CanPushWithoutLoadTests: XCTestCase {
         assertPush(o.result, true, true, "all clear")
     }
 
-    /// The real 10-24 shape: recovery +3, load -3, no flags. Green recovery, load alone blocks Push.
-    func testLoadBlocked_recoveryPlus3_loadMinus3_falseTrue() {
+    /// The real 10-24 shape: recovery +3, load -3, no flags. Before F-54 load alone blocked Push; now it does not.
+    func testF54_recoveryPlus3_loadMinus3_noLongerBlocked_trueTrue() {
         var t = recoveryPlus3
         t.baselineTrimp = 30; t.trimp = 70            // ratio 2.33 -> -3
         let o = run(t)
         XCTAssertEqual(o.recovery, 3)
         XCTAssertEqual(o.loadMod, -3)
-        XCTAssertEqual(o.result.truth, .green, "total 0 is still green: only the load clause blocks")
-        assertPush(o.result, false, true, "load-blocked 10-24 shape")
+        XCTAssertEqual(o.result.truth, .green)
+        assertPush(o.result, true, true, "10-24 shape after F-54")
     }
 
-    func testLoadAtMinusTwoAlsoBlocks_andMinusOneDoesNot() {
+    func testF54_loadAtMinusTwoAndMinusOneDoNotBlock() {
         var two = recoveryPlus3; two.baselineTrimp = 30; two.trimp = 50   // ratio 1.67 -> -2
         let o2 = run(two)
         XCTAssertEqual(o2.loadMod, -2)
-        assertPush(o2.result, false, true, "load -2")
+        assertPush(o2.result, true, true, "load -2 after F-54")
 
         var one = recoveryPlus3; one.baselineTrimp = 30; one.trimp = 40   // ratio 1.33 -> -1
         let o1 = run(one)
@@ -130,18 +129,18 @@ final class CanPushWithoutLoadTests: XCTestCase {
         assertPush(o1.result, true, true, "load -1 still pushes")
     }
 
-    /// Load pushes the TOTAL into yellow although recovery alone is green.
-    func testLoadPushesTotalIntoYellow_falseTrue() {
+    /// Before F-54 load pushed the TOTAL into yellow although recovery alone was green. Now the verdict is green.
+    func testF54_loadNoLongerPushesTheVerdictIntoYellow_trueTrue() {
         var t = Today()
         t.baselineTrimp = 30; t.trimp = 70                 // -3
         t.steps = 12000; t.active = 700                    // two activity highs -> -2
         let o = run(t)
         XCTAssertEqual(o.recovery, 0)
         XCTAssertEqual(o.loadMod, -5)
-        XCTAssertEqual(o.result.truth, .yellow)
-        XCTAssertEqual(o.result.rawTruth, .yellow)
+        XCTAssertEqual(o.result.truth, .green)
+        XCTAssertEqual(o.result.rawTruth, .green)
         XCTAssertEqual(o.result.rawRecoveryTruth, .green)
-        assertPush(o.result, false, true, "load pushes total into yellow")
+        assertPush(o.result, true, true, "load -5 after F-54")
     }
 
     /// rrUp10 uses the 2-day mean RR, so it can fire with NO negative driver (today's own RR is fine).
@@ -223,7 +222,8 @@ final class CanPushWithoutLoadTests: XCTestCase {
         XCTAssertFalse(text.contains("canPush"), "DailyVerdictRecord must be unchanged")
     }
 
-    // MARK: 3. Invariant over a generated grid: canPushKeyLift implies canPushKeyLiftWithoutLoad
+    // MARK: 3. Invariant over a generated grid. F-54: with load out of the verdict and out of the push clauses,
+    // no day is push-blocked by load alone, so canPushKeyLift equals canPushKeyLiftWithoutLoad.
 
     func testInvariant_canPushImpliesCanPushWithoutLoad_overAGrid() {
         var evaluated = 0, bothTrue = 0, strippedOnly = 0, violations: [String] = []
@@ -270,7 +270,7 @@ final class CanPushWithoutLoadTests: XCTestCase {
         XCTAssertTrue(violations.isEmpty, violations.prefix(5).joined(separator: "\n"))
         XCTAssertGreaterThanOrEqual(evaluated, 1024)
         XCTAssertGreaterThan(bothTrue, 0, "grid must contain push-allowed cases (not vacuous)")
-        XCTAssertGreaterThan(strippedOnly, 0, "grid must contain load-blocked cases (not vacuous)")
+        XCTAssertEqual(strippedOnly, 0, "F-54: no day is push-blocked by load alone")
     }
 
     // MARK: 4. Codable

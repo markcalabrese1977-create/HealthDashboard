@@ -36,7 +36,10 @@ final class SignalScoresTests: XCTestCase {
             let recovery = s.hrv + s.rhr + s.sleep + (s.effScored == false ? 0 : s.sleepEff) + s.temp + s.spo2 + s.rr
                 + s.pain + s.sick + s.convergenceBonus
             XCTAssertEqual(recovery, rec.rawRecovery, "\(f.name): signals != rawRecovery")
-            XCTAssertEqual(recovery + s.loadMod, rec.rawTotal, "\(f.name): recovery + loadMod != rawTotal")
+            // F-54: the load term is logged but not in the total; the old rule's total keeps it.
+            XCTAssertEqual(s.loadScored, false, f.name)
+            XCTAssertEqual(rec.rawRecovery, rec.rawTotal, "\(f.name): rawTotal != rawRecovery")
+            XCTAssertEqual(recovery + s.loadMod, rec.oldRuleTotal, "\(f.name): recovery + loadMod != oldRuleTotal")
         }
     }
 

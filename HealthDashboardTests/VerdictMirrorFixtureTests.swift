@@ -27,7 +27,7 @@ final class VerdictMirrorFixtureTests: XCTestCase {
         return (rec, inp, rec.rawTruth)
     }
 
-    private func total(_ i: R1Replay.Inputs) -> Int { i.recovery + i.loadMod }
+    private func total(_ i: R1Replay.Inputs) -> Int { i.recovery }   // F-54: the verdict's score is recovery alone
 
     // 1. Exactly 3 clusters, total above the red cutoff: red by forceRed (clusters) only.
     func testThreeClustersAboveRedCutoffIsRedByForceRedOnly() throws {

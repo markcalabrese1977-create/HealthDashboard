@@ -235,11 +235,14 @@ final class SelfReportTests: XCTestCase {
     }
 
     func testRevealLineWording() {
-        let truths: (raw: ReadinessStatus, displayed: ReadinessStatus) = (.green, .yellow)
-        XCTAssertEqual(SelfReportReveal.line(report: rated(.ready), truths: truths), "You: Ready · Dashboard: \(ReadinessStatus.yellow.title)")
-        XCTAssertEqual(SelfReportReveal.line(report: rated(.holdBack), truths: nil), "You: Hold back")
-        XCTAssertNil(SelfReportReveal.line(report: rated(.skipped), truths: truths))
-        XCTAssertNil(SelfReportReveal.line(report: nil, truths: truths))
+        var r = rated(.ready)
+        r.revealedDisplayed = "yellow"; r.revealedRaw = "green"; r.revealedTotal = 1; r.revealedAt = Date()
+        XCTAssertEqual(SelfReportReveal.line(report: r), "You: Ready · Dashboard: \(ReadinessStatus.yellow.title)")
+        XCTAssertEqual(SelfReportReveal.line(report: rated(.holdBack)), "You: Hold back")
+        var skipped = rated(.skipped)
+        skipped.revealedDisplayed = "yellow"
+        XCTAssertNil(SelfReportReveal.line(report: skipped))
+        XCTAssertNil(SelfReportReveal.line(report: nil))
     }
 
     // MARK: dump
@@ -286,6 +289,7 @@ final class SelfReportTests: XCTestCase {
             reloadTimelines: { }
         )
         deps.todayRevealed = { !SelfReportGate.isWithheld(now: $0, reports: SelfReportStore.load(), calendar: .current) }
+        deps.captureReveal = RefreshPipeline.Dependencies.live.captureReveal   // the live wiring, not a test double
         return RefreshPipeline(dependencies: deps)
     }
 
@@ -322,6 +326,169 @@ final class SelfReportTests: XCTestCase {
         XCTAssertEqual(sends.value.last?.todayRevealed, true)
         XCTAssertEqual(projections.value.last?.todayRevealed, true)
         XCTAssertEqual(evaluated.value, 1, "republishing must not re-evaluate")
+    }
+
+    // MARK: reveal-time capture
+
+    private func rec(_ d: String, _ truth: ReadinessStatus, total: Int) -> DailyVerdictRecord {
+        DailyVerdictRecord(dateISO: d, rawTotal: total, rawRecovery: total, rawTruth: truth, rawRecoveryTruth: truth)
+    }
+
+    /// (a) Rate, then the day's record is rewritten with a worse verdict: card line and label unchanged.
+    func testRewriteAfterRevealLeavesCardLineAndLabelUnchanged() throws {
+        let morningLog = [rec("2026-12-17", .green, total: 1), rec("2026-12-18", .green, total: 0)]
+        XCTAssertTrue(SelfReportStore.setMorning(.ready, now: date("2026-12-18", hour: 7), calendar: cal))
+        XCTAssertTrue(SelfReportStore.captureReveal(now: date("2026-12-18", hour: 7, minute: 2),
+                                                    latestPointDayISO: "2026-12-18", log: morningLog, calendar: cal))
+        let before = try XCTUnwrap(SelfReportStore.load()["2026-12-18"])
+        let greenLine = "You: Ready · Dashboard: \(ReadinessStatus.green.title)"
+        XCTAssertEqual(SelfReportReveal.line(report: before), greenLine)
+
+        // 18:17: a workout rewrites the day's record to red.
+        let eveningLog = [rec("2026-12-17", .green, total: 1), rec("2026-12-18", .red, total: -2)]
+        XCTAssertFalse(SelfReportStore.captureReveal(now: date("2026-12-18", hour: 18, minute: 17),
+                                                     latestPointDayISO: "2026-12-18", log: eveningLog, calendar: cal))
+        let after = try XCTUnwrap(SelfReportStore.load()["2026-12-18"])
+        XCTAssertEqual(after, before)
+        XCTAssertEqual(SelfReportReveal.line(report: after), greenLine)
+
+        let dump = SelfReportReveal.dumpLine(dateISO: "2026-12-18", report: after, log: eveningLog, calendar: cal)
+        XCTAssertTrue(dump.contains("atReveal=[displayed=green raw=green total=0 at 07:02]"), dump)
+        XCTAssertTrue(dump.contains("latest=[displayed=red raw=red total=-2]"), dump)
+        // F-59: the label waits for the settled verdict; the reveal value alone never sets it.
+        XCTAssertTrue(dump.contains("settled=pending"), dump)
+        XCTAssertTrue(dump.contains("| pending |"), dump)
+        XCTAssertFalse(dump.contains("harsher"), dump)
+        XCTAssertFalse(dump.contains("unreliable"), dump)
+    }
+
+    /// (b) A rating made before any verdict exists captures the first verdict that appears.
+    func testRatingBeforeAnyVerdictCapturesTheFirstVerdictThatAppears() throws {
+        XCTAssertTrue(SelfReportStore.setMorning(.holdBack, now: date("2026-12-18", hour: 5), calendar: cal))
+        XCTAssertFalse(SelfReportStore.captureReveal(now: date("2026-12-18", hour: 5), latestPointDayISO: "2026-12-18",
+                                                     log: [], calendar: cal))
+        // The engine dates its record by the clock, so a run on history that still ends yesterday writes a
+        // "today" record from yesterday's data. That is not today's verdict: no capture.
+        let log = [rec("2026-12-17", .yellow, total: -1), rec("2026-12-18", .yellow, total: -1)]
+        XCTAssertFalse(SelfReportStore.captureReveal(now: date("2026-12-18", hour: 6), latestPointDayISO: "2026-12-17",
+                                                     log: log, calendar: cal))
+        XCTAssertNil(SelfReportStore.load()["2026-12-18"]?.revealedAt)
+        XCTAssertEqual(SelfReportReveal.line(report: SelfReportStore.load()["2026-12-18"]), "You: Hold back")
+
+        XCTAssertTrue(SelfReportStore.captureReveal(now: date("2026-12-18", hour: 6, minute: 30), latestPointDayISO: "2026-12-18",
+                                                    log: log, calendar: cal))
+        let r = try XCTUnwrap(SelfReportStore.load()["2026-12-18"])
+        XCTAssertEqual(r.revealedDisplayed, "yellow")
+        XCTAssertEqual(r.revealedRaw, "yellow")
+        XCTAssertEqual(r.revealedTotal, -1)
+        XCTAssertEqual(r.revealedAt, date("2026-12-18", hour: 6, minute: 30))
+        XCTAssertEqual(SelfReportReveal.line(report: r), "You: Hold back · Dashboard: \(ReadinessStatus.yellow.title)")
+    }
+
+    /// (c) Stores written before the reveal fields existed still decode; the new fields round-trip.
+    func testRevealFieldsAreOptionalAndRoundTrip() throws {
+        let json = #"{"2026-12-01":{"morningReadiness":"ready","ratedAt":787000000}}"#
+        suite?.set(Data(json.utf8), forKey: SelfReportStore.key)
+        let old = try XCTUnwrap(SelfReportStore.load()["2026-12-01"])
+        XCTAssertEqual(old.morning, .ready)
+        XCTAssertNil(old.revealedDisplayed)
+        XCTAssertNil(old.revealedRaw)
+        XCTAssertNil(old.revealedTotal)
+        XCTAssertNil(old.revealedAt)
+        XCTAssertEqual(SelfReportReveal.line(report: old), "You: Ready")
+
+        var r = DailySelfReport(morningReadiness: "ready")
+        r.revealedDisplayed = "yellow"; r.revealedRaw = "green"; r.revealedTotal = 2
+        r.revealedAt = Date(timeIntervalSinceReferenceDate: 787_000_100)
+        XCTAssertEqual(try JSONDecoder().decode(DailySelfReport.self, from: JSONEncoder().encode(r)), r)
+    }
+
+    /// (d) A second capture attempt is a no-op, whatever the log says by then; no rating, no capture.
+    func testSecondCaptureAttemptIsANoOp() throws {
+        let log1 = [rec("2026-12-17", .green, total: 1), rec("2026-12-18", .green, total: 1)]
+        XCTAssertTrue(SelfReportStore.setMorning(.ready, now: date("2026-12-18", hour: 7), calendar: cal))
+        XCTAssertTrue(SelfReportStore.captureReveal(now: date("2026-12-18", hour: 7, minute: 5), latestPointDayISO: "2026-12-18",
+                                                    log: log1, calendar: cal))
+        let first = SelfReportStore.load()
+        XCTAssertNotNil(first["2026-12-18"]?.revealedAt)
+        XCTAssertFalse(SelfReportStore.captureReveal(now: date("2026-12-18", hour: 8), latestPointDayISO: "2026-12-18",
+                                                     log: log1, calendar: cal))
+        let log2 = [rec("2026-12-17", .green, total: 1), rec("2026-12-18", .yellow, total: -1)]
+        XCTAssertFalse(SelfReportStore.captureReveal(now: date("2026-12-18", hour: 9), latestPointDayISO: "2026-12-18",
+                                                     log: log2, calendar: cal))
+        XCTAssertEqual(SelfReportStore.load(), first)
+
+        // An unrated day is never captured, and no entry is created for it.
+        let log3 = log1 + [rec("2026-12-19", .green, total: 1)]
+        XCTAssertFalse(SelfReportStore.captureReveal(now: date("2026-12-19", hour: 7), latestPointDayISO: "2026-12-19",
+                                                     log: log3, calendar: cal))
+        XCTAssertNil(SelfReportStore.load()["2026-12-19"])
+    }
+
+    /// Rows with no captured values fall back to the log, labelled as unreliable.
+    func testDumpWithoutCapturedValuesFallsBackToLatestMarkedUnreliable() {
+        let log = [rec("2026-12-06", .yellow, total: -1), rec("2026-12-07", .green, total: 1)]
+        var r = rated(.ready)
+        r.ratedAt = date("2026-12-07", hour: 7)
+        let line = SelfReportReveal.dumpLine(dateISO: "2026-12-07", report: r, log: log, calendar: cal)
+        XCTAssertTrue(line.contains("atReveal=n/a"), line)
+        XCTAssertTrue(line.contains("latest=[displayed=yellow raw=green total=1] (latest, unreliable)"), line)
+        XCTAssertTrue(line.contains("| dashboard harsher |"), line)
+    }
+
+    /// Through the pipeline: rated first, then the run that brings today's verdict captures it.
+    func testPipelineRunCapturesTheFirstVerdictAfterAnEarlierRating() throws {
+        let savedLog = suite?.data(forKey: SharedStore.verdictLogKey)
+        defer {
+            if let savedLog { suite?.set(savedLog, forKey: SharedStore.verdictLogKey) }
+            else { suite?.removeObject(forKey: SharedStore.verdictLogKey) }
+        }
+        suite?.removeObject(forKey: SharedStore.verdictLogKey)
+        XCTAssertTrue(SelfReportStore.setMorning(.ready, now: daytimeToday, calendar: .current))
+
+        let projections = Box<[WidgetProjection]>([]), sends = Box<[WatchPayload]>([]), evaluated = Box(0)
+        let p = pipeline(now: daytimeToday, projections: projections, sends: sends, evaluated: evaluated)
+        _ = p.ingest(points: try historyEndingToday(), generation: nil, source: .foreground)
+
+        let today = SelfReportGate.dayISO(daytimeToday, calendar: .current)
+        let stored = try XCTUnwrap(SharedStore.loadVerdictLog().first { $0.dateISO == today })
+        let r = try XCTUnwrap(SelfReportStore.load()[today])
+        XCTAssertEqual(r.revealedAt, daytimeToday)
+        XCTAssertEqual(r.revealedRaw, stored.rawTruth.rawValue)
+        XCTAssertEqual(r.revealedTotal, stored.rawTotal)
+    }
+
+    /// Through the pipeline: the verdict is in first, then the rating; the republish captures it.
+    func testRatingAfterTheVerdictCapturesOnRepublish() throws {
+        let savedLog = suite?.data(forKey: SharedStore.verdictLogKey)
+        defer {
+            if let savedLog { suite?.set(savedLog, forKey: SharedStore.verdictLogKey) }
+            else { suite?.removeObject(forKey: SharedStore.verdictLogKey) }
+        }
+        suite?.removeObject(forKey: SharedStore.verdictLogKey)
+        let projections = Box<[WidgetProjection]>([]), sends = Box<[WatchPayload]>([]), evaluated = Box(0)
+        let p = pipeline(now: daytimeToday, projections: projections, sends: sends, evaluated: evaluated)
+        _ = p.ingest(points: try historyEndingToday(), generation: nil, source: .foreground)
+        let today = SelfReportGate.dayISO(daytimeToday, calendar: .current)
+        XCTAssertNil(SelfReportStore.load()[today], "unrated: nothing captured")
+
+        XCTAssertTrue(SelfReportStore.setMorning(.holdBack, now: daytimeToday, calendar: .current))
+        p.republishSelfReport()
+        let stored = try XCTUnwrap(SharedStore.loadVerdictLog().first { $0.dateISO == today })
+        let r = try XCTUnwrap(SelfReportStore.load()[today])
+        XCTAssertEqual(r.revealedAt, daytimeToday)
+        XCTAssertEqual(r.revealedRaw, stored.rawTruth.rawValue)
+        XCTAssertEqual(evaluated.value, 1, "capture must not re-evaluate")
+    }
+
+    /// The first parity fixture with its newest point relabelled as today (the engine dates its record by the clock).
+    private func historyEndingToday() throws -> [DailyHealthPoint] {
+        var h = ReadinessParityTests.fixtures[0].history
+        let last = h.removeLast()
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(last)) as? [String: Any])
+        obj["dayISO"] = SelfReportGate.dayISO(Date(), calendar: .current)
+        h.append(try JSONDecoder().decode(DailyHealthPoint.self, from: JSONSerialization.data(withJSONObject: obj)))
+        return h
     }
 
     // MARK: source scan
