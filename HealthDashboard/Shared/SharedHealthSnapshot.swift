@@ -473,6 +473,9 @@ struct DailyVerdictRecord: Codable, Equatable {
     // nil = written before F-54, when rawTotal and rawTruth were themselves the old rule.
     let oldRuleTotal: Int?
     let oldRuleTruth: ReadinessStatus?
+    // preR1 floor, 2026-12-23 (additive, optional, forward-only): true = preR1RawTruth on this record applies the illness floor.
+    // nil = written before, when preR1RawTruth was not floored. Marks the day preR1 changed meaning.
+    let preR1Floored: Bool?
 
     init(
         dateISO: String,
@@ -494,7 +497,8 @@ struct DailyVerdictRecord: Codable, Equatable {
         preR1RawTruth: ReadinessStatus? = nil,
         illnessFloor: Bool? = nil,
         oldRuleTotal: Int? = nil,
-        oldRuleTruth: ReadinessStatus? = nil
+        oldRuleTruth: ReadinessStatus? = nil,
+        preR1Floored: Bool? = nil
     ) {
         self.dateISO = dateISO
         self.rawTotal = rawTotal
@@ -516,6 +520,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         self.illnessFloor = illnessFloor
         self.oldRuleTotal = oldRuleTotal
         self.oldRuleTruth = oldRuleTruth
+        self.preR1Floored = preR1Floored
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -526,6 +531,7 @@ struct DailyVerdictRecord: Codable, Equatable {
         case tempCorroborated, preR1RawTruth
         case illnessFloor
         case oldRuleTotal, oldRuleTruth
+        case preR1Floored
     }
 
     init(from decoder: Decoder) throws {
@@ -553,7 +559,15 @@ struct DailyVerdictRecord: Codable, Equatable {
         illnessFloor = try c.decodeIfPresent(Bool.self, forKey: .illnessFloor)
         oldRuleTotal = try c.decodeIfPresent(Int.self, forKey: .oldRuleTotal)
         oldRuleTruth = try c.decodeIfPresent(ReadinessStatus.self, forKey: .oldRuleTruth)
+        preR1Floored = try c.decodeIfPresent(Bool.self, forKey: .preR1Floored)
     }
+}
+
+/// Called by SharedStore.appendVerdictLog on a stored write (main app, persistence not suppressed), with the
+/// incoming record and the log as it stood BEFORE the upsert, and the write time. The app installs
+/// SelfReportStore.captureSettle here at launch (not under XCTest); nil = no observer.
+enum VerdictLogWriteHook {
+    static var beforeUpsert: ((DailyVerdictRecord, [DailyVerdictRecord], Date) -> Void)? = nil
 }
 
 // MARK: - Displayed truth from the verdict log
@@ -753,6 +767,10 @@ struct ReadinessResult: Codable, Equatable {
     // F-54: the load term, still computed but no longer in the verdict. Display-only: drives the card's
     // activity line. nil = encoded before this field existed, or `.empty`.
     var loadMod: Int? = nil
+
+    // F-60: true = the illness carryover floor held a green-scoring day at yellow (the record's illnessFloor).
+    // Display-only: selects the floor card state. nil = no floor, or encoded before this field existed.
+    var illnessFloor: Bool? = nil
 }
 extension ReadinessResult {
     /// Inert placeholder shown only for the instant between view creation and the
@@ -1391,6 +1409,9 @@ enum SharedStore {
 
     /// F-54: one-line note on when a logged total stopped including the load term (the first record with
     /// signalScores.loadScored == false). `field` names the value the note is about (rawTotal, revealedTotal).
+    /// RED STUB (preR1 floor): one-line note on when preR1RawTruth started applying the illness floor.
+    static func preR1FloorNote(log: [DailyVerdictRecord]) -> String { "" }
+
     static func loadScoringNote(field: String, log: [DailyVerdictRecord]) -> String {
         guard let first = log.filter({ $0.signalScores?.loadScored == false }).map(\.dateISO).min() else {
             return "Note: every \(field) so far includes the load term (no day logged under F-54 yet)."

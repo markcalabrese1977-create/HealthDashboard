@@ -46,6 +46,13 @@ struct DailySelfReport: Codable, Equatable {
     var revealedRaw: String? = nil
     var revealedTotal: Int? = nil
     var revealedAt: Date? = nil
+    /// F-59: the settled morning verdict, the day's last verdict record written before
+    /// SelfReportSettleRule.cutoffHour, stored once by the first stored write at or after it
+    /// (SelfReportStore.captureSettle). settledAt set with no values = no record was written before the cutoff.
+    var settledDisplayed: String? = nil
+    var settledRaw: String? = nil
+    var settledTotal: Int? = nil
+    var settledAt: Date? = nil
 
     var morning: MorningReadiness? { morningReadiness.flatMap(MorningReadiness.init(rawValue:)) }
     var session: SessionRating? { sessionRating.flatMap(SessionRating.init(rawValue:)) }
@@ -111,8 +118,19 @@ enum SelfReportGate {
 
 }
 
+/// F-59: when the morning verdict counts as settled.
+enum SelfReportSettleRule {
+    /// Local hour. The day's last verdict record written before this hour is the settled verdict.
+    static let cutoffHour = 11
+}
+
 enum SelfReportStore {
     static let key = "health.selfReport.v1"
+
+    /// RED STUB (F-59).
+    @discardableResult
+    static func captureSettle(now: Date = Date(), incomingDateISO: String, logBefore: [DailyVerdictRecord],
+                              calendar: Calendar = .current) -> Bool { false }
 
     private static var defaults: UserDefaults? { UserDefaults(suiteName: SharedStore.appGroupID) }
 
@@ -179,7 +197,7 @@ enum SelfReportReveal {
 
     /// "You: <rating> · Dashboard: <verdict at reveal>"; nil for skipped or unrated; "You: <rating>" until a
     /// verdict has been captured. Reads only the captured values, so it does not change during the day.
-    static func line(report: DailySelfReport?) -> String? {
+    static func line(report: DailySelfReport?, current: ReadinessStatus? = nil) -> String? {
         guard let m = report?.morning, m != .skipped else { return nil }
         guard let shown = report?.revealedDisplayed.flatMap(ReadinessStatus.init(rawValue:)) else { return "You: \(m.title)" }
         return "You: \(m.title) · Dashboard: \(shown.title)"
@@ -187,7 +205,8 @@ enum SelfReportReveal {
 
     /// One DEBUG dump line per day: the verdict captured at reveal and the latest record side by side. The
     /// match label uses the captured verdict; a row with none falls back to the latest, marked unreliable.
-    static func dumpLine(dateISO: String, report: DailySelfReport, log: [DailyVerdictRecord], calendar: Calendar = .current, sessions: String = "") -> String {
+    static func dumpLine(dateISO: String, report: DailySelfReport, log: [DailyVerdictRecord], calendar: Calendar = .current,
+                         sessions: String = "", writes: [VerdictWriteEntry] = []) -> String {
         let latest = self.truths(for: dateISO, log: log)
         let morning = report.morning
         let f = DateFormatter()
