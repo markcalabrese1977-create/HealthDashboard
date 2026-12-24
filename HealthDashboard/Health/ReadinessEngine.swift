@@ -7,15 +7,16 @@ enum ReadinessEngine {
     #endif
 
     // Shared guard-and-clamp computation used by evaluate() and HealthMetric.values(from:).
-    // Guards: both values present, meaningful magnitude, gap ≥ 5 min, gap ≤ 2 h.
+    // Guards: both values present, meaningful magnitude, gap ≥ 5 min, and the gap NOT explained by recorded
+    // awake time ≤ 2 h (F-62: (inBed − asleep) − awake/60; nil awake counts as none, the rule before F-62).
     // Returns nil when any guard fails; caller treats nil as "no data for this night."
-    static func efficiency(asleep: Double?, inBed: Double?) -> Double? {
+    static func efficiency(asleep: Double?, inBed: Double?, awakeMinutes: Double? = nil) -> Double? {
         guard let a = asleep, let b = inBed else { return nil }
         guard a >= ReadinessTuning.effMinAsleepHours, b >= ReadinessTuning.effMinInBedHours else { return nil }
         let minGapHours = ReadinessTuning.effMinGapHours   // ~5 minutes
         guard b >= a + minGapHours else { return nil }
         let maxGapHours = ReadinessTuning.effMaxGapHours
-        guard (b - a) <= maxGapHours else { return nil }
+        guard (b - a) - (awakeMinutes ?? 0) / 60.0 <= maxGapHours else { return nil }
         let e = a / b
         return max(0.0, min(ReadinessTuning.effClampMax, e))
     }
@@ -144,7 +145,7 @@ enum ReadinessEngine {
         let sleepTarget = ReadinessTuning.sleepNeedHours
 
         let effBase = median(
-            baselineSlice.compactMap { ReadinessEngine.efficiency(asleep: $0.sleepHours, inBed: $0.sleepInBedHours) }
+            baselineSlice.compactMap { ReadinessEngine.efficiency(asleep: $0.sleepHours, inBed: $0.sleepInBedHours, awakeMinutes: $0.sleepAwakeMinutes) }
         )
 
 
@@ -228,7 +229,7 @@ enum ReadinessEngine {
         // `sleepEffOldRule` is the score the old rule would have given. It is logged in signalScores.sleepEff
         // with effScored = false so the change can be reviewed later (gate: S3 live review). It does not
         // enter recoveryScore, flags, drivers, confidence, clusters or push permission.
-        if let effCur = ReadinessEngine.efficiency(asleep: today?.sleepHours, inBed: today?.sleepInBedHours),
+        if let effCur = ReadinessEngine.efficiency(asleep: today?.sleepHours, inBed: today?.sleepInBedHours, awakeMinutes: today?.sleepAwakeMinutes),
            let base = effBase {
             let d = effCur - base
             // Keep this conservative: we only penalize obvious deterioration.
@@ -408,7 +409,7 @@ enum ReadinessEngine {
         let tempUp03 = tempUp03Raw && (tempCorroborated ?? true)
 
         let sleepEffLow: Bool = {
-            guard let effCur = ReadinessEngine.efficiency(asleep: today?.sleepHours, inBed: today?.sleepInBedHours),
+            guard let effCur = ReadinessEngine.efficiency(asleep: today?.sleepHours, inBed: today?.sleepInBedHours, awakeMinutes: today?.sleepAwakeMinutes),
                   let base = effBase else { return false }
 
             // S3: raw flag only, logged in DailyVerdictRecord. It no longer counts toward clusterCount, the
@@ -547,6 +548,10 @@ enum ReadinessEngine {
             )
         )
 
+        // F-18: true = the gate held a raw green day because the log has no record before today at all
+        // (first run). Selects the "Confirming: first day of data" label; nil otherwise.
+        var firstRunHold = false
+
         if rawTruth == .green {
             let log_ = SharedStore.loadVerdictLog()
             // Find yesterday's record.
@@ -581,11 +586,18 @@ enum ReadinessEngine {
                     print("✅ Hysteresis gate: raw=green, yesterday=green → displayed=green (confirmed)")
                     #endif
                 }
-            } else {
-                // Absent: first-run or no history — treat as unconfirmed, keep hold.
-                truth = .yellow
+            } else if log_.contains(where: { $0.dateISO < yesterdayISO }) {
+                // F-18: yesterday is missing but earlier history exists (a mid-history gap): nothing to
+                // confirm against, and no recovery-driven yellow is known, so no hold.
                 #if DEBUG
-                print("🔒 Hysteresis gate: raw=green, yesterday=nil (first-run) → displayed=yellow (unconfirmed)")
+                print("🔓 Hysteresis gate: raw=green, yesterday=nil, earlier history → displayed=green (no hold)")
+                #endif
+            } else {
+                // First run: no record before today. Keep the one-day confirmation hold.
+                truth = .yellow
+                firstRunHold = true
+                #if DEBUG
+                print("🔒 Hysteresis gate: raw=green, no earlier record (first run) → displayed=yellow (unconfirmed)")
                 #endif
             }
         }
@@ -601,21 +613,6 @@ enum ReadinessEngine {
         // “Push permission” (general)
         let canPushKeyLift: Bool =
             (truth == .green)
-            && !hrvDown10
-            && !rhrUp3
-            && !(tempUp03 || (tempWatch && (tempDeltaNow ?? 0) >= ReadinessTuning.tempWatchMagnitudeC))
-            && !rrUp10
-            && pain <= ReadinessTuning.pushMaxPain
-            && !manual.isSick
-
-        // Push permission with the LOAD term removed: exactly the clauses above, except
-        //  (a) the verdict clause uses the load-stripped recovery verdict and is not held by the
-        //      one-day confirmation gate (a gate hold is not a load effect), and
-        //  (b) the `loadMod` clause is not read.
-        // Display-only: lets the card tell a load-blocked "not a push day" from a recovery- or
-        // flag-blocked one. Not stored in the verdict log and not read by anything in the engine.
-        let canPushKeyLiftWithoutLoad: Bool =
-            (rawRecoveryTruth == .green && !(truth == .yellow && rawTruth == .green))
             && !hrvDown10
             && !rhrUp3
             && !(tempUp03 || (tempWatch && (tempDeltaNow ?? 0) >= ReadinessTuning.tempWatchMagnitudeC))
@@ -695,7 +692,7 @@ enum ReadinessEngine {
         let rhrCur = today?.restingHR
         let sleepCur = today?.sleepHours
         let inBedCur = today?.sleepInBedHours
-        let effCur = ReadinessEngine.efficiency(asleep: sleepCur, inBed: inBedCur)
+        let effCur = ReadinessEngine.efficiency(asleep: sleepCur, inBed: inBedCur, awakeMinutes: today?.sleepAwakeMinutes)
         let tempCur = today?.wristTempDeltaC
         let spo2Cur = today?.spo2Pct
         let rrCur = today?.respiratoryRate
@@ -729,7 +726,7 @@ enum ReadinessEngine {
                     return pct * base
                 }()
 
-        let effCurForResult = ReadinessEngine.efficiency(asleep: today?.sleepHours, inBed: today?.sleepInBedHours)
+        let effCurForResult = ReadinessEngine.efficiency(asleep: today?.sleepHours, inBed: today?.sleepInBedHours, awakeMinutes: today?.sleepAwakeMinutes)
 
         let effDeltaForResult: Double? = {
                             guard let cur = effCurForResult,
@@ -873,7 +870,6 @@ enum ReadinessEngine {
             mechanicalLoad: mechanicalLoad,
             totalScore: total,
             rawRecoveryTruth: rawRecoveryTruth,
-            canPushKeyLiftWithoutLoad: canPushKeyLiftWithoutLoad,
             rhrBase: rhrBase,
             hrvBase: hrvBase,
             sleepTarget: sleepTarget,
@@ -883,7 +879,8 @@ enum ReadinessEngine {
             trimpBase: trimpBase,
             tempCorroborated: tempCorroborated,
             loadMod: loadMod,
-            illnessFloor: illnessFloor
+            illnessFloor: illnessFloor,
+            firstRunHold: firstRunHold ? true : nil
         )
     }
 }

@@ -8,6 +8,8 @@ Live plan only. History: HealthDashboard-Build-Plan-Archive.md. Git facts: run s
 - **Collect mornings (alongside):** ratings, verdicts and old-rule values, until the R1 live review. Exit: the R1 live review (gate below) runs on the collected days.
   - Done: F-59 settled morning verdict (last record written before 11:00, stored once at the first write at or after it); the match label uses it, the card line names a change since rating.
   - Done: F-60 floor copy on the card (yellowIllnessFloor state for a floored green-score day).
+  - Done: F-55 to F-58 cleanup (load card states deleted, old workout names shown by current name, pin tests for the F-54 and reveal survivors).
+  - Done: F-62 efficiency keeps nights whose gap is recorded awake time; F-63 dot per night on detail charts with a missing night; F-64 efficiency context sentence; F-18 no hold for a gap in the history, own label on first run.
 
 ## Next
 
@@ -61,7 +63,6 @@ Parked:
 - F-15 [unassigned] Waist "4w Δ" baseline has no upper age bound.
 - F-16 [unassigned] Weight polarity is hard-coded "lower is better"; owner to confirm direction.
 - F-17 [unassigned] persistManual stamps snapshot.updatedAt with no fetch (Inferred, not run).
-- F-18 [unassigned] Hysteresis hold says "Held from yesterday" on first run with no record. A day with no verdict record is treated as a hold, so the next green morning shows yellow with push off (ReadinessEngine.swift:582–588, SharedHealthSnapshot.swift:571). Intended for first run only; a mid-history gap was never decided. Owner leans toward no hold when yesterday is missing. Decide and fix with the label.
 - F-19 [unassigned] Weekly card: replace the .empty equality check in WeeklyVerdictInput.todayTruth.
 - F-20 [unassigned] A refresh after midnight on thin overnight data counts as a current verdict.
 - F-21 [unassigned] Watch complication has no verdict day or staleness state.
@@ -84,11 +85,9 @@ Parked:
 - F-51 [unassigned] Card copy: 'Recovery signals are aligned' and 'Some signals are mixed' appear in the same explanation when HRV is the only negative.
 - F-52 [R4] HRV driver reads 'within normal range' while scoring -1 (12/09: -8.4%).
 - F-53 [R4] 12/10: HRV +30.6% scored +2 on a morning the owner rated hold back; review the positive HRV bands.
-- F-55 [unassigned] M2 survivor: captureReveal has no test pinning the morning-entry condition (SelfReport.swift:155). Add one next time the file is touched.
-- F-56 [F-54] Delete what F-54 made unreachable from the engine: the four load card states (yellowLoad, yellowLoadMinorDrivers, redLoad, greenNoPushLoad), their copy, and ReadinessResult.canPushKeyLiftWithoutLoad (now equal to canPushKeyLift). Kept one round so results cached before F-54 still render.
-- F-57 [unassigned] Workout-effort cache entries stored before the Mind & Body name still read "Activity 29"; rename on read or re-query.
-- F-58 [unassigned] M4 and M11 test gaps from the F-54 mutation table: oldRuleTruth on an illness-floor day with load (ReadinessEngine.swift:483), and R1Replay push under load (R1Replay.swift:122). Red-first tests next time either file is touched.
 - F-61 [unassigned] Settle edge cases: a day with no verdict write at or after 11:00, and a pre-cutoff record computed from history that still ends yesterday. Decide and test.
+- F-65 [unassigned] Watch decode failures are silent (try? at WatchSessionReceiver.swift:31, :50 and WatchComplication.swift:14), so an older Watch build shows stale data with no sign when the phone sends a value it doesn't know. Log the failure and surface a stale marker. Also confirm whether devicectl install updates the Watch app.
+- F-66 [unassigned] Today's context card on the metric detail screen is narrower than its neighbours.
 - F-42 [unassigned] Big temp spikes cluster on partial-mask nights (10 of 13); myAir data is not available to the app, so no automatic input.
 - F-43 [unassigned] Watch sleep exceeds mask-on time by 2+ h on 40% of nights. Owner confirmed 2026-12-07: this is real unmasked sleep, mostly weekends. No app input planned; R1 covers the wrist-temp side effect.
 - F-44 [unassigned] SpO2 daily value mixes daytime and overnight readings; consider sleep-window only.
@@ -96,6 +95,10 @@ Parked:
 
 ## Decisions
 
+- 2026-12-24 merged to main: F-55/F-58 test gaps, F-56 dead load states removed, F-57 activity names, F-62 efficiency gap rule, F-63/F-64 efficiency screen, F-18 hold on a missing day. Efficiency screen device-verified 12/24.
+- 2026-12-24 F-18 decided by owner: a raw green day whose yesterday has no record is not held when the log has an earlier record (engine gate and DisplayedTruth.resolve change together; the weekly card carries whether an older record exists when the day before the week is missing). A first run (no record before today) keeps the hold, labelled "Confirming: first day of data" (DivergenceReason.firstRunHold, from ReadinessResult.firstRunHold); "Held from yesterday" appears only when yesterday's record caused the hold. No golden changed. Red tests d742fe1.
+- 2026-12-24 F-62: efficiency rejects a night only when (inBed − asleep) − awake/60 exceeds effMaxGapHours; nil awake is the old rule. Owner kept this rule over a test that expected a 2.5 h gap with 40 awake minutes to stay nil (it leaves 1.83 h and is kept); a 3.0 h gap with 40 awake minutes stays nil. Applies to effCur, effBase, sleepEffLow, the old-rule log score, the detail chart and EfficiencySeries. F-63 point dots and F-64 wording built with it.
+- 2026-12-24 F-55 to F-58 done at owner's direction, no behaviour change to the verdict. F-56: yellowLoad, yellowLoadMinorDrivers, redLoad and greenNoPushLoad, their four copy enums, the load-origin calm driver rows and ReadinessResult.canPushKeyLiftWithoutLoad deleted; nothing persisted decodes into a message state (it is computed on each render from a fresh result), and old JSON carrying the field still decodes. A yellow with no negative driver now routes to yellowIsolated. CanPushWithoutLoadTests renamed CanPushKeyLiftTests. F-57: fixed at display, not in storage: WorkoutEffortDump maps a stored "Activity N" through HealthKitManager.activityName; cached entries are unchanged. F-58 and F-55: pin tests in FollowUpPinTests, aim shown by mutating ReadinessEngine.swift:484, R1Replay.swift:122 and SelfReport.swift:194. No golden changed. Red tests 73bc8a3, c6c2f0f.
 - 2026-12-23 stack merged to main: reveal capture, F-54 morning-only verdict, F-59 settled verdict, F-60 floor card. Device-verified 12/20–12/23.
 - 2026-12-23 F-59, F-60 and the preR1 floor built at owner's direction. Settled morning verdict: the day's last verdict record written before SelfReportSettleRule.cutoffHour (11), stored write-once on DailySelfReport by the first stored verdict-log write at or after it (VerdictLogWriteHook, installed by the app, not under XCTest); no record before the cutoff stores settledAt alone (label "no settle"). The dump label uses settled ("pending" before it); captureReveal timing unchanged. preR1RawTruth applies the illness floor, marked by DailyVerdictRecord.preR1Floored. Card: yellowIllnessFloor state ahead of the driver-count branch. No golden changed. Red tests b0f7d5e.
 - 2026-12-23 R1 start gate closed: its exit criterion (R0 device-checked on the install branch) was met 2026-12-07 (entry below); the row had outlived its Review-by date.

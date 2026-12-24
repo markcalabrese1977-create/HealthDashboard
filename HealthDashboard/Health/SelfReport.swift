@@ -212,8 +212,10 @@ enum SelfReportReveal {
     /// the previous day's record. nil when the log has no record for that day (fetch not landed).
     static func truths(for dateISO: String, log: [DailyVerdictRecord]) -> (raw: ReadinessStatus, displayed: ReadinessStatus)? {
         guard let rec = log.first(where: { $0.dateISO == dateISO }) else { return nil }
-        let previous = SelfReportGate.previousDayISO(of: dateISO).flatMap { p in log.first { $0.dateISO == p } }
-        return (rec.rawTruth, DisplayedTruth.resolve(raw: rec.rawTruth, previous: previous))
+        let prevISO = SelfReportGate.previousDayISO(of: dateISO)
+        let previous = prevISO.flatMap { p in log.first { $0.dateISO == p } }
+        let earlier = prevISO.map { p in log.contains { $0.dateISO < p } } ?? false
+        return (rec.rawTruth, DisplayedTruth.resolve(raw: rec.rawTruth, previous: previous, hasEarlierRecord: earlier))
     }
 
     /// "You: <rating> · Dashboard: <verdict at reveal>"; nil for skipped or unrated; "You: <rating>" until a

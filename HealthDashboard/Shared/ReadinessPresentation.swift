@@ -38,15 +38,11 @@ enum ActivityLoadLine {
 enum ReadinessMessageState {
     case greenPush
     case greenNoPush
-    case greenNoPushLoad    // green, push blocked ONLY by the load term (recovery alone would allow it)
     case yellowIsolated
     case yellowCluster
-    case yellowLoad     // yellow with zero negative recovery drivers → load-driven caution
-    case yellowLoadMinorDrivers  // yellow, recovery-only verdict green, but ≥1 sub-verdict negative driver
     case gateHold       // rawTruth green, display held amber for one-day confirmation
     case yellowIllnessFloor  // F-60: yellow only because the illness carryover floor held a green score
     case red
-    case redLoad        // red with recovery-only verdict green → load-driven, not recovery-driven
     case sick
     case highPain
 }
@@ -80,10 +76,6 @@ extension ReadinessResult {
             // These are watch items, not the reason for readiness.
             return "Minor watch item: \(negatives.prefix(2).map { driverDisplay($0) }.joined(separator: ", "))"
 
-        case .greenNoPushLoad:
-            // Recovery is fine; the caution is load, not any recovery driver.
-            return "Elevated training load"
-
         case .yellowIsolated:
             if let driver = negatives.first {
                 return "\(driverDisplay(driver)) (isolated)"
@@ -102,20 +94,12 @@ extension ReadinessResult {
             }
             return IllnessFloorCardCopy.driverSummary
 
-        case .yellowLoad, .yellowLoadMinorDrivers:
-            // No negative recovery drivers (or only sub-verdict ones) — the caution is load, not recovery.
-            return "Elevated training load"
-
         case .gateHold:
             // Raw verdict is green; any drivers present are soft, non-verdict-moving.
             if negatives.isEmpty {
                 return "Recovery aligned"
             }
             return "Minor watch item: \(negatives.prefix(2).map { driverDisplay($0) }.joined(separator: ", "))"
-
-        case .redLoad:
-            // Red reflects load, not recovery — same attribution as .yellowLoad.
-            return "Elevated training load"
 
         case .red, .sick, .highPain:
             if !negatives.isEmpty {
@@ -140,9 +124,7 @@ extension ReadinessResult {
             }
 
             if action == .red {
-                // Load-caused red: the load-stripped recovery verdict is green. nil (snapshots
-                // encoded before the field existed, widget decode) keeps the recovery-red copy.
-                return rawRecoveryTruth == .green ? .redLoad : .red
+                return .red
             }
 
             // Gate hold: raw verdict is green but the display is held amber for one-day
@@ -154,38 +136,17 @@ extension ReadinessResult {
 
             if action == .yellow {
                 // F-60: yellow only because the illness carryover floor held a green score. Ahead of the
-                // load and driver-count branches, which would otherwise call it a cluster.
+                // driver-count branch, which would otherwise call it a cluster.
                 if illnessFloor == true {
                     return .yellowIllnessFloor
                 }
 
-                // Load-caused yellow: the load-stripped recovery verdict is green, so any negative
-                // drivers were discounted by it (sub-verdict). Same attribution as .redLoad.
-                // rawRecoveryTruth .yellow / .red / nil keeps the recovery routing below.
-                if rawRecoveryTruth == .green {
-                    return negativeDrivers.isEmpty ? .yellowLoad : .yellowLoadMinorDrivers
-                }
-
-                // count==0 is a load-driven yellow (no negative recovery drivers) — it must
-                // NOT fall into the recovery "cluster" copy the old ternary misrouted it to.
-                switch negativeDrivers.count {
-                case 0:  return .yellowLoad
-                case 1:  return .yellowIsolated
-                default: return .yellowCluster
-                }
+                // F-56: no load-origin yellow since F-54 (rawRecoveryTruth equals rawTruth). A yellow with no
+                // negative driver takes the isolated copy, whose no-driver text names no signal.
+                return negativeDrivers.count >= 2 ? .yellowCluster : .yellowIsolated
             }
 
-            if canPushKeyLift {
-                return .greenPush
-            }
-
-            // Not a push day. If recovery alone would have allowed a push, the load term is what
-            // blocked it. nil (snapshots / payloads from before the field existed) keeps the old copy.
-            if canPushKeyLiftWithoutLoad == true {
-                return .greenNoPushLoad
-            }
-
-            return .greenNoPush
+            return canPushKeyLift ? .greenPush : .greenNoPush
         }()
     }
 
@@ -223,30 +184,10 @@ extension ReadinessResult {
             baseExplanation = "Multiple recovery systems are under strain. Use the lowest-cost version of training today, or take a recovery day."
             guidanceButtonTitle = "View recovery guidance"
 
-        case .redLoad:
-            headline = ReadinessRedLoadCopy.headline
-            subline = ReadinessRedLoadCopy.subline
-            baseExplanation = ReadinessRedLoadCopy.explanation
-            guidanceButtonTitle = "View training guidance"
-
         case .yellowCluster:
             headline = "Train with guardrails"
             subline = "Reduce effort today"
             baseExplanation = "Multiple recovery signals are outside their normal range. Run a controlled session: no grinders, no intensifiers, no extra volume."
-            guidanceButtonTitle = "View training guidance"
-
-        case .yellowLoad:
-            headline = "Train with guardrails"
-            subline = ReadinessLoadCopy.subline
-            baseExplanation = ReadinessLoadCopy.explanation
-            guidanceButtonTitle = "View training guidance"
-
-        case .yellowLoadMinorDrivers:
-            headline = "Train with guardrails"
-            subline = ReadinessLoadCopy.subline
-            baseExplanation = ReadinessLoadMinorDriversCopy.explanation(
-                negativeLabels: negativeDrivers.map { $0.label }
-            )
             guidanceButtonTitle = "View training guidance"
 
         case .yellowIllnessFloor:
@@ -279,12 +220,6 @@ extension ReadinessResult {
             headline = "Train normally"
             subline = "Not a push day"
             baseExplanation = greenNoPushExplanation(negativeDrivers: negativeDrivers)
-            guidanceButtonTitle = "View training guidance"
-
-        case .greenNoPushLoad:
-            headline = "Train normally"
-            subline = "Not a push day"
-            baseExplanation = ReadinessGreenNoPushLoadCopy.explanation
             guidanceButtonTitle = "View training guidance"
         }
 
@@ -376,11 +311,8 @@ extension ReadinessResult {
         let consecutiveDays: Int
     }
 
-    private func sentiment(for driver: ReadinessDriver, loadOrigin: Bool) -> DriverSentiment {
+    private func sentiment(for driver: ReadinessDriver) -> DriverSentiment {
         guard driver.isNegative else { return .positive }
-        // Load-caused red or yellow: the recovery-only verdict is green, so these recovery rows
-        // were discounted by the verdict — neutral, not warn (same reasoning as Green below).
-        if loadOrigin { return .calm }
         // Warn is reserved for non-Green cards. On a Green card every negative
         // driver was, by definition, discounted by the verdict, so it reads
         // calm — otherwise an orange row would contradict the Green
@@ -451,13 +383,9 @@ extension ReadinessResult {
     }
 
     func driverDisplays(manual: ManualReadinessInputs = .default) -> [DriverDisplay] {
-        // Sick / high-pain keep their warn tone: resolveMessageState gives them priority over both
-        // load states. Load-origin cards (red or yellow with a green recovery-only verdict) show
-        // their negative rows calm, through the one `loadOrigin` flag.
-        let state = resolveMessageState(manual: manual)
-        let loadOrigin = state == .redLoad || state == .yellowLoadMinorDrivers
+        // F-56: tone depends on the action only (the load-origin calm rows went with the load states).
         return drivers.map { d in
-            let s = sentiment(for: d, loadOrigin: loadOrigin)
+            let s = sentiment(for: d)
             return DriverDisplay(
                 label: d.label,
                 sentiment: s,

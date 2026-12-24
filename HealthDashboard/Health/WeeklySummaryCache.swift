@@ -14,6 +14,7 @@ struct WeeklySummaryCache {
         let history: [DailyHealthPoint]
         let records: [DailyVerdictRecord]
         let todayTruth: ReadinessStatus?
+        let hasRecordBeforeWindow: Bool
         let weekStartISO: String
         let dayISO: String
     }
@@ -33,9 +34,11 @@ struct WeeklySummaryCache {
         let weekStart = WeeklyVerdicts.weekStartISO(today: today)
         let relevant = WeeklyVerdictInput(
             records: WeeklyVerdicts.relevant(records: verdicts.records, weekStartISO: weekStart),
-            todayTruth: verdicts.todayTruth)
+            todayTruth: verdicts.todayTruth,
+            hasRecordBeforeWindow: verdicts.hasRecordBeforeWindow
+                || WeeklyVerdicts.hasRecordBeforeWindow(records: verdicts.records, weekStartISO: weekStart))
         let newKey = LogKey(history: history, records: relevant.records, todayTruth: relevant.todayTruth,
-                            weekStartISO: weekStart, dayISO: LiveEvaluationPolicy.todayISO(now: today))
+                            hasRecordBeforeWindow: relevant.hasRecordBeforeWindow, weekStartISO: weekStart, dayISO: LiveEvaluationPolicy.todayISO(now: today))
         if newKey == logKey { return cached }
         cached = build(history, relevant, today)
         logKey = newKey

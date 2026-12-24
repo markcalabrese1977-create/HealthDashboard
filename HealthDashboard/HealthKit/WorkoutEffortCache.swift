@@ -1,4 +1,5 @@
 import Foundation
+import HealthKit
 
 // S2 (display and storage only; nothing here is read by ReadinessEngine). Per-workout Apple Effort, cached by
 // workout UUID in the same shape as WorkoutHRCache (branch workout-hr-cache): same key style, a `version`
@@ -168,6 +169,16 @@ nonisolated enum WorkoutEffortDump {
         "  \(dayISO) | \(text(workouts: workouts, load: load))"
     }
 
+    /// F-57: the name to show for a stored activity. Entries cached before a type got its name store the
+    /// "Activity <raw value>" fallback and, once final, are never re-fetched; this maps such a fallback through
+    /// the current HealthKitManager.activityName. The stored value is left as it is.
+    static func displayName(_ stored: String) -> String {
+        let prefix = "Activity "
+        guard stored.hasPrefix(prefix), let raw = UInt(stored.dropFirst(prefix.count)),
+              let type = HKWorkoutActivityType(rawValue: raw) else { return stored }
+        return HealthKitManager.activityName(type)
+    }
+
     /// The workouts-and-load part, without the day, for the self-report dump's per-day line.
     static func text(workouts: [CachedWorkoutEffort], load: DayLoadContext.Result) -> String {
         func num(_ v: Double?) -> String { v.map { String(format: "%g", ($0 * 10).rounded() / 10) } ?? "—" }
@@ -175,7 +186,7 @@ nonisolated enum WorkoutEffortDump {
         guard !workouts.isEmpty else { return "no workouts | \(loadText)" }
         let parts = workouts.sorted { $0.start < $1.start }.map { w -> String in
             let effort = w.effort.map { "effort=\(num($0))" } ?? "effort=no score found"
-            var t = "\(w.activity) \(Int((w.duration / 60).rounded()))min \(effort) source=\(w.effortSource.rawValue)"
+            var t = "\(displayName(w.activity)) \(Int((w.duration / 60).rounded()))min \(effort) source=\(w.effortSource.rawValue)"
             if let e = w.estimatedEffort, w.effortSource == .user { t += " estimate=\(num(e))" }
             return t
         }

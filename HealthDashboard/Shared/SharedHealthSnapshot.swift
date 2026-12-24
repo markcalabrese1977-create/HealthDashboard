@@ -578,11 +578,13 @@ enum VerdictLogWriteHook {
 // previous calendar day's record. This is a COPY of that gate rule (evaluate() is not touched); the
 // parity test in DisplayedTruthTests runs evaluate() on fixtures and fails if the two ever disagree.
 enum DisplayedTruth {
-    static func resolve(raw: ReadinessStatus, previous: DailyVerdictRecord?) -> ReadinessStatus {
+    /// `hasEarlierRecord`: the log has a record dated before `previous`'s day (F-18). Matters only when
+    /// `previous` is nil: a gap in the history is not held, a first run is.
+    static func resolve(raw: ReadinessStatus, previous: DailyVerdictRecord?, hasEarlierRecord: Bool = false) -> ReadinessStatus {
         // The gate acts only on a raw green day.
         guard raw == .green else { return raw }
-        // No record for the previous day (first run, or a day the app never evaluated): held.
-        guard let previous else { return .yellow }
+        // No record for the previous day: held on a first run, not held after a gap in the history (F-18).
+        guard let previous else { return hasEarlierRecord ? .green : .yellow }
         // Yesterday green: confirmed.
         guard previous.rawTruth != .green else { return .green }
         // Yesterday not green. If recovery alone was green, the cause was load: nothing to confirm.
@@ -616,48 +618,6 @@ enum TempWatchCopy {
     static let sentence = "Wrist temp is up with nothing corroborating it. Watching, not scoring."
 }
 
-// Yellow driven purely by training/activity LOAD (no negative recovery drivers). Attributes
-// the caution to load, not to recovery signals — the count==0 case the old
-// `count==1 ? isolated : cluster` ternary used to misroute into the recovery-cluster copy.
-enum ReadinessLoadCopy {
-    static let subline = "Load is elevated"
-    static let explanation = "Recovery signals look fine — today’s training and activity load is what’s pulling readiness down. Run a controlled session and avoid stacking more cost on top."
-}
-
-// Green day where a push is not allowed ONLY because of the load term: the same clauses with the load
-// removed would allow it (canPushKeyLiftWithoutLoad == true). Attributes the "not a push day" to load,
-// not to recovery, which is what the generic .greenNoPush copy ("not strong enough") implied.
-enum ReadinessGreenNoPushLoadCopy {
-    static let explanation = "Recovery signals are within range. Today’s training and activity load is already high, so there’s no case for pushing. Run the plan cleanly."
-}
-
-// Yellow driven by LOAD with a green recovery-only verdict (rawRecoveryTruth == .green) but one or
-// more negative recovery drivers that were too small to move that verdict. Same load framing as
-// ReadinessLoadCopy, plus a plain mention of the minor drivers (named as the driver rows name
-// them), instead of the recovery-caution copy.
-enum ReadinessLoadMinorDriversCopy {
-    /// "Sleep" / "HRV and Sleep" / "HRV, Sleep and RHR" (no serial comma).
-    static func joinedNames(_ labels: [String]) -> String {
-        guard let last = labels.last else { return "" }
-        if labels.count == 1 { return last }
-        return labels.dropLast().joined(separator: ", ") + " and " + last
-    }
-
-    static func explanation(negativeLabels: [String]) -> String {
-        let verb = negativeLabels.count == 1 ? "is" : "are"
-        return "Today’s training and activity load is what’s pulling readiness down. Recovery is within range, though \(joinedNames(negativeLabels)) \(verb) a bit off. Run a controlled session and avoid stacking more cost on top."
-    }
-}
-
-// Red driven purely by LOAD: action is red while the load-stripped recovery verdict
-// (rawRecoveryTruth) is green. Attributes the red to load, not recovery — the case the
-// generic .red copy ("Recovery is compromised") misdescribed.
-enum ReadinessRedLoadCopy {
-    static let headline = "Heavy load today"
-    static let subline = "Recovery signals are within range"
-    static let explanation = "Today’s training pushed load well above your usual. The red reflects load, not recovery. Keep the rest of today easy."
-}
-
 // Why the headline verdict colour differs from the recommended action. Derived from fields the engine already
 // returns plus the stored manual inputs (the result does not carry sick/pain); ReadinessEngine is untouched.
 // nil = they agree, so there is nothing to explain.
@@ -665,6 +625,7 @@ nonisolated enum DivergenceReason: Codable, Equatable {
     case sick
     case pain(Int)
     case held
+    case firstRunHold   // F-18: the hold on a first run, with no record before today
 
     /// Full wording (Watch, detail surfaces).
     var text: String {
@@ -672,6 +633,7 @@ nonisolated enum DivergenceReason: Codable, Equatable {
         case .sick:          return "Sick reported"
         case .pain(let n):   return "Pain reported (\(n)/10)"
         case .held:          return "Held from yesterday"
+        case .firstRunHold:  return "Confirming: first day of data"
         }
     }
 
@@ -681,24 +643,26 @@ nonisolated enum DivergenceReason: Codable, Equatable {
         case .sick: return "Sick"
         case .pain: return "Pain"
         case .held: return "Held"
+        case .firstRunHold: return "Confirming"
         }
     }
 
     /// Mirrors how the engine builds `action` from `rawTruth` (a sick or pain >= 7 day is forced red) and how
     /// the hysteresis gate builds `truth` (a raw green held amber). Sick wins over pain; both win over a hold.
     static func make(truth: ReadinessStatus, rawTruth: ReadinessStatus, action: ReadinessStatus,
-                     manual: ManualReadinessInputs) -> DivergenceReason? {
+                     manual: ManualReadinessInputs, firstRunHold: Bool = false) -> DivergenceReason? {
         guard truth != action else { return nil }
         let pain = min(max(manual.painLevel, 0), 10)
         if (manual.isSick || pain >= 7) && rawTruth != .red {
             return manual.isSick ? .sick : .pain(pain)
         }
-        if truth != rawTruth { return .held }
+        if truth != rawTruth { return firstRunHold ? .firstRunHold : .held }
         return nil
     }
 
     static func make(result: ReadinessResult, manual: ManualReadinessInputs) -> DivergenceReason? {
-        make(truth: result.truth, rawTruth: result.rawTruth, action: result.action, manual: manual)
+        make(truth: result.truth, rawTruth: result.rawTruth, action: result.action, manual: manual,
+             firstRunHold: result.firstRunHold == true)
     }
 }
 
@@ -736,16 +700,10 @@ struct ReadinessResult: Codable, Equatable {
     var sleepQuality: SleepQualityResult? = nil
 
     // Load-stripped verdict (recoveryScore alone, same thresholds/cluster rules) — the value the
-    // engine already computes and logs as DailyVerdictRecord.rawRecoveryTruth. Lets presentation
-    // tell a load-caused red (rawRecoveryTruth == .green) from a recovery-caused one.
+    // engine already computes and logs as DailyVerdictRecord.rawRecoveryTruth. Since F-54 it equals rawTruth;
+    // presentation no longer reads it (F-56 deleted the load-origin card states). Kept for the hold gate's log.
     //   nil = not populated (snapshots/payloads encoded before this field existed, `.empty`)
     var rawRecoveryTruth: ReadinessStatus? = nil
-
-    // `canPushKeyLift` recomputed with the load term removed (see ReadinessEngine): the same clauses,
-    // with the load-stripped recovery verdict (not gate-held) in place of `truth == .green`, and no
-    // `loadMod` clause. Lets presentation say a no-push day is load-blocked.
-    //   nil = not populated (snapshots/payloads encoded before this field existed, `.empty`)
-    var canPushKeyLiftWithoutLoad: Bool? = nil
 
     // The baselines evaluate() already computes and scores against, exposed unchanged (additive, not read
     // by any consumer yet). `sleepTarget` is the engine's sleep reference (R3: the fixed ReadinessTuning.sleepNeedHours, 7.5 h).
@@ -771,6 +729,11 @@ struct ReadinessResult: Codable, Equatable {
     // F-60: true = the illness carryover floor held a green-scoring day at yellow (the record's illnessFloor).
     // Display-only: selects the floor card state. nil = no floor, or encoded before this field existed.
     var illnessFloor: Bool? = nil
+
+    // F-18: true = the one-day hold applied because the log had no record before today (first run), not
+    // because of yesterday's record. Display-only: selects the first-run label. nil = not a first-run hold,
+    // or encoded before this field existed.
+    var firstRunHold: Bool? = nil
 }
 extension ReadinessResult {
     /// Inert placeholder shown only for the instant between view creation and the
