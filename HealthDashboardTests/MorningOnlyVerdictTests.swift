@@ -105,7 +105,7 @@ final class MorningOnlyVerdictTests: XCTestCase {
 
     // MARK: 3. Push is no longer blocked by load alone
 
-    /// Recovery +3 (HRV 37 vs 30, RHR 62 vs 65, 9 h sleep), as in CanPushWithoutLoadTests.
+    /// Recovery +3 (HRV 37 vs 30, RHR 62 vs 65, 9 h sleep), as in CanPushKeyLiftTests.
     private func recoveryPlus3(trimp: Double?, baselineTrimp: Double?, steps: Double = 8000) -> [DailyHealthPoint] {
         P.history(today: P.point(day: 28, rhr: 62, hrv: 37, sleep: 9.0, inBed: 9.7, steps: steps, trimp: trimp),
                   baselineTrimp: baselineTrimp)
@@ -123,13 +123,11 @@ final class MorningOnlyVerdictTests: XCTestCase {
         XCTAssertEqual(r.loadMod, -3)
         XCTAssertEqual(r.truth, .green)
         XCTAssertTrue(r.canPushKeyLift, "load alone no longer blocks push")
-        XCTAssertEqual(r.canPushKeyLiftWithoutLoad, true)
 
-        // Over a grid of loads, push equals push-without-load.
+        // Over a grid of loads, push stays allowed.
         for (trimp, steps) in [(30.0, 8000.0), (40, 8000), (50, 8000), (70, 8000), (70, 12000)] {
             seedGreenYesterday()
             let g = ReadinessEngine.evaluate(history: recoveryPlus3(trimp: trimp, baselineTrimp: 30, steps: steps), manual: .default)
-            XCTAssertEqual(g.canPushKeyLift, g.canPushKeyLiftWithoutLoad, "trimp \(trimp) steps \(steps) load \(String(describing: g.loadMod))")
             XCTAssertTrue(g.canPushKeyLift, "trimp \(trimp) steps \(steps)")
         }
     }

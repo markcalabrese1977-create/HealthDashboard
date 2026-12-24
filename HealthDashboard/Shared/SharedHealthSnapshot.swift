@@ -616,48 +616,6 @@ enum TempWatchCopy {
     static let sentence = "Wrist temp is up with nothing corroborating it. Watching, not scoring."
 }
 
-// Yellow driven purely by training/activity LOAD (no negative recovery drivers). Attributes
-// the caution to load, not to recovery signals — the count==0 case the old
-// `count==1 ? isolated : cluster` ternary used to misroute into the recovery-cluster copy.
-enum ReadinessLoadCopy {
-    static let subline = "Load is elevated"
-    static let explanation = "Recovery signals look fine — today’s training and activity load is what’s pulling readiness down. Run a controlled session and avoid stacking more cost on top."
-}
-
-// Green day where a push is not allowed ONLY because of the load term: the same clauses with the load
-// removed would allow it (canPushKeyLiftWithoutLoad == true). Attributes the "not a push day" to load,
-// not to recovery, which is what the generic .greenNoPush copy ("not strong enough") implied.
-enum ReadinessGreenNoPushLoadCopy {
-    static let explanation = "Recovery signals are within range. Today’s training and activity load is already high, so there’s no case for pushing. Run the plan cleanly."
-}
-
-// Yellow driven by LOAD with a green recovery-only verdict (rawRecoveryTruth == .green) but one or
-// more negative recovery drivers that were too small to move that verdict. Same load framing as
-// ReadinessLoadCopy, plus a plain mention of the minor drivers (named as the driver rows name
-// them), instead of the recovery-caution copy.
-enum ReadinessLoadMinorDriversCopy {
-    /// "Sleep" / "HRV and Sleep" / "HRV, Sleep and RHR" (no serial comma).
-    static func joinedNames(_ labels: [String]) -> String {
-        guard let last = labels.last else { return "" }
-        if labels.count == 1 { return last }
-        return labels.dropLast().joined(separator: ", ") + " and " + last
-    }
-
-    static func explanation(negativeLabels: [String]) -> String {
-        let verb = negativeLabels.count == 1 ? "is" : "are"
-        return "Today’s training and activity load is what’s pulling readiness down. Recovery is within range, though \(joinedNames(negativeLabels)) \(verb) a bit off. Run a controlled session and avoid stacking more cost on top."
-    }
-}
-
-// Red driven purely by LOAD: action is red while the load-stripped recovery verdict
-// (rawRecoveryTruth) is green. Attributes the red to load, not recovery — the case the
-// generic .red copy ("Recovery is compromised") misdescribed.
-enum ReadinessRedLoadCopy {
-    static let headline = "Heavy load today"
-    static let subline = "Recovery signals are within range"
-    static let explanation = "Today’s training pushed load well above your usual. The red reflects load, not recovery. Keep the rest of today easy."
-}
-
 // Why the headline verdict colour differs from the recommended action. Derived from fields the engine already
 // returns plus the stored manual inputs (the result does not carry sick/pain); ReadinessEngine is untouched.
 // nil = they agree, so there is nothing to explain.
@@ -736,16 +694,10 @@ struct ReadinessResult: Codable, Equatable {
     var sleepQuality: SleepQualityResult? = nil
 
     // Load-stripped verdict (recoveryScore alone, same thresholds/cluster rules) — the value the
-    // engine already computes and logs as DailyVerdictRecord.rawRecoveryTruth. Lets presentation
-    // tell a load-caused red (rawRecoveryTruth == .green) from a recovery-caused one.
+    // engine already computes and logs as DailyVerdictRecord.rawRecoveryTruth. Since F-54 it equals rawTruth;
+    // presentation no longer reads it (F-56 deleted the load-origin card states). Kept for the hold gate's log.
     //   nil = not populated (snapshots/payloads encoded before this field existed, `.empty`)
     var rawRecoveryTruth: ReadinessStatus? = nil
-
-    // `canPushKeyLift` recomputed with the load term removed (see ReadinessEngine): the same clauses,
-    // with the load-stripped recovery verdict (not gate-held) in place of `truth == .green`, and no
-    // `loadMod` clause. Lets presentation say a no-push day is load-blocked.
-    //   nil = not populated (snapshots/payloads encoded before this field existed, `.empty`)
-    var canPushKeyLiftWithoutLoad: Bool? = nil
 
     // The baselines evaluate() already computes and scores against, exposed unchanged (additive, not read
     // by any consumer yet). `sleepTarget` is the engine's sleep reference (R3: the fixed ReadinessTuning.sleepNeedHours, 7.5 h).

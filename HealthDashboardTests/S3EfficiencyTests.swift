@@ -78,7 +78,6 @@ final class S3EfficiencyTests: XCTestCase {
         XCTAssertTrue(o.rec.sleepEffLow)
         XCTAssertEqual(o.r.truth, .green)
         XCTAssertTrue(o.r.canPushKeyLift, "efficiency alone must not block push")
-        XCTAssertEqual(o.r.canPushKeyLiftWithoutLoad, true)
     }
 
     func testMeasurementIsKeptAndTileToneIsNeutral() throws {

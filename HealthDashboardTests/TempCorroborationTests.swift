@@ -275,7 +275,6 @@ final class TempCorroborationTests: XCTestCase {
         XCTAssertEqual(o.result.truth, .green)
         XCTAssertTrue(o.result.flags.contains(Self.watchFlag))
         XCTAssertTrue(o.result.canPushKeyLift)
-        XCTAssertEqual(o.result.canPushKeyLiftWithoutLoad, true)
         XCTAssertFalse(o.result.actionMessage.contains(TempWatchCopy.sentence))
     }
 
@@ -286,7 +285,6 @@ final class TempCorroborationTests: XCTestCase {
         XCTAssertEqual(o.rec.signalScores?.temp, 0)
         assertWatch(o, message: true, "+0.8")
         XCTAssertFalse(o.result.canPushKeyLift)
-        XCTAssertEqual(o.result.canPushKeyLiftWithoutLoad, false)
     }
 
     func testCorroboratedTempStillBlocksPush() throws {
@@ -296,7 +294,6 @@ final class TempCorroborationTests: XCTestCase {
         XCTAssertEqual(o.result.truth, .green)
         XCTAssertEqual(o.rec.tempCorroborated, true)
         XCTAssertFalse(o.result.canPushKeyLift)
-        XCTAssertEqual(o.result.canPushKeyLiftWithoutLoad, false)
     }
 
     // MARK: 10. preR1RawTruth
