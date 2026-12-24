@@ -211,6 +211,7 @@ final class ReadinessParityTests: XCTestCase {
             got.removeValue(forKey: "tempCorroborated")           // R1; asserted in TempCorroborationTests
             got.removeValue(forKey: "loadMod")                     // F-54; asserted in MorningOnlyVerdictTests
             got.removeValue(forKey: "illnessFloor")                // F-60; asserted in SettledMorningVerdictTests
+            got.removeValue(forKey: "firstRunHold")                // F-18; asserted in F62F18DisplayTests
             // Baselines added after the golden (R0 commit 2); asserted in ReadinessBaselinesTests.
             for k in ["rhrBase", "hrvBase", "sleepTarget", "tempBase", "rrBase", "spo2Base", "trimpBase"] {
                 got.removeValue(forKey: k)

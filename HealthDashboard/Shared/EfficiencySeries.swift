@@ -7,7 +7,7 @@ nonisolated enum EfficiencySeries {
 
     /// One entry per point, in order; nil where the engine rejects the night.
     static func perNight(_ points: [DailyHealthPoint]) -> [Double?] {
-        points.map { ReadinessEngine.efficiency(asleep: $0.sleepHours, inBed: $0.sleepInBedHours) }
+        points.map { ReadinessEngine.efficiency(asleep: $0.sleepHours, inBed: $0.sleepInBedHours, awakeMinutes: $0.sleepAwakeMinutes) }
     }
 
     /// Mean of the accepted nights, in percent (0–120 scale); nil when no night is accepted.

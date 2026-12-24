@@ -17,6 +17,8 @@ struct WeeklyVerdictInput: Equatable {
     var records: [DailyVerdictRecord]
     /// Today's displayed truth from the live evaluation; nil before the first evaluation of this launch.
     var todayTruth: ReadinessStatus?
+    /// F-18: a record exists before the records given (see WeeklyVerdicts.hasRecordBeforeWindow).
+    var hasRecordBeforeWindow: Bool = false
 }
 
 enum WeeklyVerdicts {
@@ -41,8 +43,10 @@ enum WeeklyVerdicts {
                 continue
             }
             guard let record = byDate[day] else { dropped.append(day); continue }
-            let previous = previousDayISO(day).flatMap { byDate[$0] }
-            out.append(score(DisplayedTruth.resolve(raw: record.rawTruth, previous: previous)))
+            let prevISO = previousDayISO(day)
+            let previous = prevISO.flatMap { byDate[$0] }
+            let earlier = input.hasRecordBeforeWindow || (prevISO.map { p in input.records.contains { $0.dateISO < p } } ?? false)
+            out.append(score(DisplayedTruth.resolve(raw: record.rawTruth, previous: previous, hasEarlierRecord: earlier)))
         }
         return (out, dropped)
     }
@@ -52,6 +56,13 @@ enum WeeklyVerdicts {
     static func relevant(records: [DailyVerdictRecord], weekStartISO: String) -> [DailyVerdictRecord] {
         let floor = previousDayISO(weekStartISO) ?? weekStartISO
         return records.filter { $0.dateISO >= floor }.sorted { $0.dateISO < $1.dateISO }
+    }
+
+    /// F-18: whether records older than `relevant` keeps can change the week. Only when the day before the
+    /// week has no record: then the week's first missing day is a gap (older record exists) or a first run.
+    static func hasRecordBeforeWindow(records: [DailyVerdictRecord], weekStartISO: String) -> Bool {
+        let floor = previousDayISO(weekStartISO) ?? weekStartISO
+        return !records.contains { $0.dateISO == floor } && records.contains { $0.dateISO < floor }
     }
 
     static func previousDayISO(_ iso: String) -> String? {

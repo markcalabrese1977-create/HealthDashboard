@@ -110,7 +110,8 @@ enum HealthMetric: String, Identifiable {
                 // Composite series (Phase 6 precondition): the persisted per-night score.
                 return point.sleepCompositeScore
             case .sleepEfficiency:
-                return ReadinessEngine.efficiency(asleep: point.sleepHours, inBed: point.sleepInBedHours)
+                return ReadinessEngine.efficiency(asleep: point.sleepHours, inBed: point.sleepInBedHours,
+                                                  awakeMinutes: point.sleepAwakeMinutes)
             case .spo2:         return point.spo2Pct
             case .trainingLoad:  return point.dailyTrimp
             case .strengthLoad:  return point.mechanicalLoad
@@ -193,6 +194,11 @@ enum MetricDetailText {
         let baseName = d.baselineName?.label.lowercased() ?? "baseline"
         let dir = delta >= 0 ? "above" : "below"
         let size = d.deltaLine.map { "\($0)" } ?? ""
+        // F-64: efficiency has not been scored since S3-B (tone is always neutral), so it gets its own plain
+        // sentence instead of the neutral "within the range the engine scores" wording.
+        if metric == .sleepEfficiency {
+            return "\(metric.title) is \(Int(abs(delta).rounded())) pp \(dir) your \(baseName) of \(base). It is shown for reference and does not count toward readiness."
+        }
         switch d.tone {
         case .favorable:
             return "\(metric.title) is \(dir) your \(baseName) of \(base) (\(size)). The engine counts this in your favour today."
@@ -432,6 +438,7 @@ struct MetricDetailView: View {
                             showDot: true,
                             showRangeBand: false,
                             minSpan: chartSpan,
+                            pointDots: true,
                             accessibilityLabel: DaySeries.accessibilityLabel(
                                 name: metric.title, days: chartValues.count,
                                 latest: chartValues.last(where: { $0 != nil }).flatMap { $0 }.map { metric.formatValue($0) })
