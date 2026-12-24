@@ -55,14 +55,15 @@ final class DivergenceReasonTests: XCTestCase {
         XCTAssertNil(o.reason)
     }
 
-    func testGateHoldReadsHeldFromYesterday() {
-        let o = evaluate(good: true, manual: .default, seedGreen: false)   // no yesterday record: first-run hold
+    /// F-18: an empty log is a first run; the hold stays but no longer claims yesterday caused it.
+    func testFirstRunHoldReadsConfirmingFirstDay() {
+        let o = evaluate(good: true, manual: .default, seedGreen: false)   // empty log: first-run hold
         XCTAssertEqual(o.result.rawTruth, .green)
         XCTAssertEqual(o.result.truth, .yellow)
         XCTAssertEqual(o.result.action, .green)
-        XCTAssertEqual(o.reason, .held)
-        XCTAssertEqual(o.reason?.text, "Held from yesterday")
-        XCTAssertEqual(o.reason?.shortText, "Held")
+        XCTAssertEqual(o.reason, .firstRunHold)
+        XCTAssertEqual(o.reason?.text, "Confirming: first day of data")
+        XCTAssertEqual(o.reason?.shortText, "Confirming")
     }
 
     func testSickReportedOnAGreenDay() {

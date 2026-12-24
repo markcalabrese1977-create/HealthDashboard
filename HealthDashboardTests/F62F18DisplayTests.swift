@@ -143,3 +143,96 @@ final class F62F18DisplayTests: XCTestCase {
         XCTAssertEqual(DivergenceReason.make(result: r, manual: .default)?.text, "Held from yesterday")
     }
 }
+
+// Written after the implementation (the API they call did not exist before it), so not red first.
+final class F62F18HelperTests: XCTestCase {
+    func testPointDotsOnlyWhenRequestedAndANightIsMissing() {
+        XCTAssertTrue(Sparkline.drawsPointDots(true, values: [90, nil, 88]))
+        XCTAssertFalse(Sparkline.drawsPointDots(true, values: [90, 89, 88]), "no missing night: plain line")
+        XCTAssertFalse(Sparkline.drawsPointDots(false, values: [90, nil, 88]), "not requested")
+    }
+
+    func testResolveHoldsOnlyOnAFirstRun() {
+        XCTAssertEqual(DisplayedTruth.resolve(raw: .green, previous: nil), .yellow, "default: first run")
+        XCTAssertEqual(DisplayedTruth.resolve(raw: .green, previous: nil, hasEarlierRecord: true), .green)
+        XCTAssertEqual(DisplayedTruth.resolve(raw: .yellow, previous: nil, hasEarlierRecord: true), .yellow)
+    }
+
+    func testEfficiencyDirectCall() {
+        XCTAssertNotNil(ReadinessEngine.efficiency(asleep: 6.4, inBed: 8.41, awakeMinutes: 120.7))
+        XCTAssertNil(ReadinessEngine.efficiency(asleep: 6.4, inBed: 8.41))
+        XCTAssertNil(ReadinessEngine.efficiency(asleep: 6.4, inBed: 8.41, awakeMinutes: nil))
+    }
+
+    /// Week of Mon 12/14: the day before (12/13) has no record, so whether 12/14 is held depends on a record
+    /// older than the filtered window; that travels as a Bool, not as a record in the cache key.
+    func testWeeklyWindowCarriesWhetherAnOlderRecordExists() {
+        func rec(_ d: String) -> DailyVerdictRecord {
+            DailyVerdictRecord(dateISO: d, rawTotal: 0, rawRecovery: 0, rawTruth: .green, rawRecoveryTruth: .green)
+        }
+        let all = [rec("2026-12-10"), rec("2026-12-14")]
+        XCTAssertTrue(WeeklyVerdicts.hasRecordBeforeWindow(records: all, weekStartISO: "2026-12-14"))
+        XCTAssertFalse(WeeklyVerdicts.hasRecordBeforeWindow(records: [rec("2026-12-14")], weekStartISO: "2026-12-14"))
+        XCTAssertFalse(WeeklyVerdicts.hasRecordBeforeWindow(records: all + [rec("2026-12-13")], weekStartISO: "2026-12-14"),
+                       "the day before the week has a record: older ones cannot matter")
+        let window = WeeklyVerdicts.relevant(records: all, weekStartISO: "2026-12-14")
+        XCTAssertEqual(window.map(\.dateISO), ["2026-12-14"])
+        func score(_ before: Bool) -> [Int] {
+            WeeklyVerdicts.scores(days: ["2026-12-14"], todayISO: "2026-12-20",
+                                  input: WeeklyVerdictInput(records: window, todayTruth: nil, hasRecordBeforeWindow: before)).scores
+        }
+        XCTAssertEqual(score(true), [WeeklyVerdicts.score(.green)], "gap: no hold")
+        XCTAssertEqual(score(false), [WeeklyVerdicts.score(.yellow)], "first run: held")
+    }
+}
+
+// Added after the mutation table showed survivors at ReadinessEngine.swift:148, :232, :412 and
+// WeeklySummaryCache.swift:39. Not red first (the code was already in place); aim shown by re-running those.
+final class F62F18SurvivorTests: XCTestCase {
+
+    private var suite: UserDefaults? { UserDefaults(suiteName: SharedStore.appGroupID) }
+    private var savedLog: Data?
+    override func setUp() { super.setUp(); savedLog = suite?.data(forKey: SharedStore.verdictLogKey); suite?.removeObject(forKey: SharedStore.verdictLogKey) }
+    override func tearDown() {
+        if let savedLog { suite?.set(savedLog, forKey: SharedStore.verdictLogKey) } else { suite?.removeObject(forKey: SharedStore.verdictLogKey) }
+        super.tearDown()
+    }
+
+    private func awakeNight(day: Int, asleep: Double, inBed: Double, awake: Double) -> DailyHealthPoint {
+        var p = ReadinessParityTests.point(day: day, sleep: asleep, inBed: inBed)
+        p.sleepAwakeMinutes = awake
+        return p
+    }
+
+    /// Baseline nights whose 2.5 h gap is mostly awake time now count toward the 28-day norm.
+    func testAwakeExplainedNightsEnterTheBaseline() throws {
+        let history = (1...27).map { awakeNight(day: $0, asleep: 6.0, inBed: 8.5, awake: 60) }
+            + [ReadinessParityTests.point(day: 28)]
+        let r = ReadinessEngine.evaluate(history: history, manual: .default)
+        XCTAssertEqual(try XCTUnwrap(r.effBase), 6.0 / 8.5, accuracy: 1e-9)
+    }
+
+    /// The 12/23 shape against a normal baseline: efficiency is measured, so the raw flag and the old-rule
+    /// score are logged as on any low-efficiency night.
+    func testThe1223ShapeLogsTheRawFlagAndTheOldRuleScore() throws {
+        let history = (1...27).map { ReadinessParityTests.point(day: $0) }
+            + [awakeNight(day: 28, asleep: 6.4, inBed: 8.41, awake: 120.7)]
+        _ = ReadinessEngine.evaluate(history: history, manual: .default)
+        let rec = try XCTUnwrap(SharedStore.loadVerdictLog().first { $0.dateISO == LiveEvaluationPolicy.todayISO(now: Date()) })
+        XCTAssertTrue(rec.sleepEffLow)
+        XCTAssertEqual(rec.signalScores?.sleepEff, -1)
+    }
+
+    /// The cache computes the older-record flag from the full log it is given.
+    func testWeeklyCachePassesTheOlderRecordFlag() {
+        func rec(_ d: String) -> DailyVerdictRecord {
+            DailyVerdictRecord(dateISO: d, rawTotal: 0, rawRecovery: 0, rawTruth: .green, rawRecoveryTruth: .green)
+        }
+        var cache = WeeklySummaryCache()
+        var seen: WeeklyVerdictInput?
+        _ = cache.summary(history: [], verdicts: WeeklyVerdictInput(records: [rec("2026-12-10"), rec("2026-12-14")], todayTruth: nil),
+                          today: WeeklySummaryTests.date(2026, 12, 16), build: { _, v, _ in seen = v; return nil })
+        XCTAssertEqual(seen?.hasRecordBeforeWindow, true)
+        XCTAssertEqual(seen?.records.map(\.dateISO), ["2026-12-14"])
+    }
+}

@@ -12,7 +12,14 @@ struct Sparkline: View {
     let dotSize: CGFloat
     let minSpan: Double?
     let gaps: SparklineGaps
+    let pointDots: Bool
     let accessibilityText: String?
+
+    /// F-63: with `pointDots`, every night gets a dot once the series has a missing night, so a gap and a
+    /// lone reading read as such. A series with no missing night keeps the plain line.
+    static func drawsPointDots(_ requested: Bool, values: [Double?]) -> Bool {
+        requested && values.contains { $0 == nil }
+    }
 
     init(
         values: [Double?],
@@ -23,6 +30,7 @@ struct Sparkline: View {
         dotSize: CGFloat = 5,
         minSpan: Double? = nil,
         gaps: SparklineGaps = .breakLine,
+        pointDots: Bool = false,
         accessibilityLabel: String? = nil
     ) {
         self.values = values
@@ -33,6 +41,7 @@ struct Sparkline: View {
         self.dotSize = dotSize
         self.minSpan = minSpan
         self.gaps = gaps
+        self.pointDots = pointDots
         self.accessibilityText = accessibilityLabel
     }
 
@@ -63,6 +72,16 @@ struct Sparkline: View {
                     .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
                     .foregroundStyle(.primary)
                     .opacity(0.9)
+
+                    if Self.drawsPointDots(pointDots, values: values) {
+                        ForEach(Array(layout.segments.filter { $0.count >= 2 }.joined().enumerated()), id: \.offset) { _, p in
+                            Circle()
+                                .frame(width: lineWidth * 1.6, height: lineWidth * 1.6)
+                                .position(x: p.x * w, y: p.y * h)
+                                .foregroundStyle(.primary)
+                                .opacity(0.9)
+                        }
+                    }
 
                     ForEach(Array(layout.segments.enumerated()), id: \.offset) { _, seg in
                         if seg.count == 1, let p = seg.first {
