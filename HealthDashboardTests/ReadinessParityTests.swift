@@ -209,7 +209,6 @@ final class ReadinessParityTests: XCTestCase {
             var got = try XCTUnwrap(out["result"] as? [String: Any])
             got.removeValue(forKey: "rawRecoveryTruth")
             got.removeValue(forKey: "tempCorroborated")           // R1; asserted in TempCorroborationTests
-            got.removeValue(forKey: "canPushKeyLiftWithoutLoad")   // added after the golden; asserted in CanPushWithoutLoadTests
             got.removeValue(forKey: "loadMod")                     // F-54; asserted in MorningOnlyVerdictTests
             got.removeValue(forKey: "illnessFloor")                // F-60; asserted in SettledMorningVerdictTests
             // Baselines added after the golden (R0 commit 2); asserted in ReadinessBaselinesTests.

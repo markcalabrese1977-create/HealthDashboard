@@ -269,4 +269,21 @@ final class WorkoutEffortCacheTests: XCTestCase {
         XCTAssertEqual(HealthKitManager.activityName(.highIntensityIntervalTraining), "HIIT")
         XCTAssertEqual(HealthKitManager.activityName(.archery), "Activity \(HKWorkoutActivityType.archery.rawValue)")
     }
+
+    /// F-57: entries cached before the Mind & Body name was added still store "Activity 29" (a final entry is
+    /// never re-fetched). The dump shows the current name; an unknown type keeps its "Activity N" fallback.
+    func testOldCachedActivityNamesDisplayWithTheCurrentName() {
+        func cached(_ activity: String, minute: Int) -> CachedWorkoutEffort {
+            let start = Date(timeIntervalSince1970: 1_800_000_000 + Double(minute) * 60)
+            return CachedWorkoutEffort(dayISO: "2026-12-07", activity: activity, start: start, end: start + 1200,
+                                       duration: 1200, effort: 3, effortSource: .user, estimatedEffort: nil)
+        }
+        let load = DayLoadContext.compute(dayISO: "2026-12-07", loads: [:])
+        let text = WorkoutEffortDump.text(workouts: [cached("Activity 29", minute: 0)], load: load)
+        XCTAssertTrue(text.contains("Mind & Body 20min"), text)
+        XCTAssertFalse(text.contains("Activity 29"), text)
+        let unknown = "Activity \(HKWorkoutActivityType.archery.rawValue)"
+        XCTAssertTrue(WorkoutEffortDump.text(workouts: [cached(unknown, minute: 0)], load: load).contains(unknown))
+        XCTAssertTrue(WorkoutEffortDump.text(workouts: [cached("Yoga", minute: 0)], load: load).contains("Yoga 20min"))
+    }
 }
