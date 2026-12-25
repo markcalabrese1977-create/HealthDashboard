@@ -568,8 +568,14 @@ enum ReadinessEngine {
             if let yesterday = yesterdayRecord {
                 let yWasYellow = yesterday.rawTruth != .green
                 let yWasLoadOrigin = yesterday.rawRecoveryTruth == .green
+                // F-67: a floor-only yellow (the verdict before the illness floor was green) has nothing to confirm.
+                let yWasFloorOnly = yesterday.illnessFloor == true
 
-                if yWasYellow && !yWasLoadOrigin {
+                if yWasYellow && yWasFloorOnly {
+                    #if DEBUG
+                    print("🔓 Hysteresis gate: raw=green, yesterday=yellow (floor-only) → displayed=green (no hold)")
+                    #endif
+                } else if yWasYellow && !yWasLoadOrigin {
                     // Recovery-driven yellow: keep 1-day confirmation hold.
                     truth = .yellow
                     #if DEBUG
