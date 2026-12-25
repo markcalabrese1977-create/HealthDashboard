@@ -587,6 +587,8 @@ enum DisplayedTruth {
         guard let previous else { return hasEarlierRecord ? .green : .yellow }
         // Yesterday green: confirmed.
         guard previous.rawTruth != .green else { return .green }
+        // F-67: yesterday was yellow only because of the illness floor: nothing to confirm.
+        guard previous.illnessFloor != true else { return .green }
         // Yesterday not green. If recovery alone was green, the cause was load: nothing to confirm.
         // Otherwise the cause was recovery signals: hold one more day.
         return previous.rawRecoveryTruth == .green ? .green : .yellow
