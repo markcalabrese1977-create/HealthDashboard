@@ -109,4 +109,16 @@ final class DisplayedTruthTests: XCTestCase {
         assertParity(raw: .green, previous: record(iso(daysAgo: 1), raw: .yellow, recovery: .red),
                      expected: .yellow, "row5 yellow raw / red recovery")
     }
+
+    // Row 6 (F-67): raw green, yesterday a floor-only yellow (illnessFloor true) → no hold.
+    // illnessFloor false or nil stays row 5.
+    func testRow6_greenAfterFloorOnlyYellowIsNotHeld() {
+        func prev(_ floor: Bool?) -> DailyVerdictRecord {
+            DailyVerdictRecord(dateISO: iso(daysAgo: 1), rawTotal: 4, rawRecovery: 4, rawTruth: .yellow,
+                               rawRecoveryTruth: .yellow, illnessFloor: floor)
+        }
+        assertParity(raw: .green, previous: prev(true), expected: .green, "row6 floor true")
+        assertParity(raw: .green, previous: prev(false), expected: .yellow, "row6 floor false")
+        assertParity(raw: .green, previous: prev(nil), expected: .yellow, "row6 floor nil")
+    }
 }
